@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 824 824">
+  <defs>
+    <linearGradient id="back" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#34306f"/><stop offset="1" stop-color="#15132f"/></linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9a6b"/><stop offset="1" stop-color="#ff4d6d"/></linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5cc8ff"/><stop offset="1" stop-color="#2f6bff"/></linearGradient>
+    <linearGradient id="both" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8a5cf0"/><stop offset="1" stop-color="#5a2fd0"/></linearGradient>
+    <clipPath id="in-left"><circle cx="334" cy="412" r="236"/></clipPath>
+  </defs>
+  <rect width="824" height="824" rx="185" fill="url(#back)"/>
+  <circle cx="334" cy="412" r="236" fill="url(#left)"/>
+  <circle cx="490" cy="412" r="236" fill="url(#right)"/>
+  <circle cx="490" cy="412" r="236" fill="url(#both)" clip-path="url(#in-left)"/>
+  <path d="M352 326v172a16 16 0 0 0 24.600 13.500l134-86a16 16 0 0 0 0-27l-134-86A16 16 0 0 0 352 326z" fill="#fff"/>
+</svg>

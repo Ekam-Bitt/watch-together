@@ -1,0 +1,22 @@
+{
+  "name": "watch-together",
+  "productName": "Watch Together",
+  "version": "1.0.0",
+  "description": "Watch your own copy of a movie in sync with friends, with video, voice and chat.",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node build/ffmpeg.js && electron .",
+    "test": "node --test test/sync.test.js",
+    "build": "node build/package.js",
+    "icons": "electron build/icons.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.1",
+    "electron": "45.8.3"
+  }
+}

@@ -1,0 +1,32 @@
+WATCH TOGETHER
+
+You need your own copy of the movie. Headphones are recommended.
+Everyone needs the same version of the app.
+
+OPENING IT ON WINDOWS
+1. Run the Setup file. If you have the zip instead, unzip the whole folder
+   first, then open "Watch Together.exe".
+2. If you see "Windows protected your PC", click "More info", then "Run anyway".
+   This appears because the app isn't signed by a registered developer.
+3. If Windows asks about network access, allow it on private networks.
+
+OPENING IT ON A MAC (Apple Silicon: M1 or newer, macOS 13 or later)
+1. Drag "Watch Together" onto Applications.
+2. Open it. macOS will say it can't be checked. Close that message.
+3. Go to System Settings > Privacy & Security, scroll down, click "Open Anyway".
+
+WATCHING
+1. One person clicks "Create Room", then clicks the code at the top to copy it.
+   It is three short words, so it can also be read out loud.
+2. The others enter the code and click "Join". A room holds up to four people.
+3. Everyone clicks "Open Movie" and picks their own copy.
+4. Anyone can play, pause or jump. Everyone follows.
+5. F is full screen, H hides the controls, M mutes you, Space plays or pauses.
+Audio track, subtitles and speed: the gear button beside the volume.
+
+IF SOMETHING GOES WRONG
+While in the room, choose Help > Copy Test Report from the menu bar
+(on Windows, press Ctrl+Shift+R) and paste it into a message.
+It has no movie name, room code or internet address in it.
+
+This app is free and open source. Licenses are in the Licenses folder.
