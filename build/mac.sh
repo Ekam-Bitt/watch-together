@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 export PATH="$HOME/.cargo/bin:$PATH" MACOSX_DEPLOYMENT_TARGET=12.0
 target="${TARGET_DIR:-native/target}"
 (cd native && cargo build --release --target-dir "../$target" "$@")
-app="dist/${APP_NAME:-Watch Together 2}.app"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' native/Cargo.toml | head -1)
+app="dist/$version/Watch Together 2.app"; [ -n "${APP_NAME:-}" ] && app="dist/$APP_NAME.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp "$target/release/watch-together" "$app/Contents/MacOS/Watch Together 2"

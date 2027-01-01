@@ -61,6 +61,18 @@ async function swap (kind, track) {
   }
 }
 
+// Cameras differ in what they offer, and Safari's engine turns some wishes down outright instead of
+// coming close. So each request asks for less than the one before it.
+async function openCamera () {
+  const wishes = [{ width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24 } }, { width: { ideal: 640 }, height: { ideal: 480 } }, true]
+  for (const [i, video] of wishes.entries()) {
+    try { return await navigator.mediaDevices.getUserMedia({ video }) } catch (error) {
+      if (error.name === 'NotAllowedError' || error.name === 'NotFoundError' || i === wishes.length - 1) throw error
+      note(`camera turned down request ${i + 1}: ${error.name} ${error.constraint || ''} ${error.message}`)
+    }
+  }
+}
+
 async function setMedia (kind, on) {
   const isMic = kind === 'mic'
   const slot = isMic ? 'micTrack' : 'camTrack'
@@ -68,9 +80,9 @@ async function setMedia (kind, on) {
   if (on) {
     try {
       if (!await native.allow(label)) throw Object.assign(new Error(), { name: 'NotAllowedError' })
-      const stream = await navigator.mediaDevices.getUserMedia(isMic
-        ? { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }
-        : { video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } } })
+      const stream = isMic
+        ? await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
+        : await openCamera()
       const track = stream.getTracks()[0]
       if (!room) return track.stop()
       media[slot]?.stop()
