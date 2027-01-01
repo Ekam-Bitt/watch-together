@@ -141,9 +141,11 @@ void wt_window_buttons(void *webview, bool show) {
     for (NSWindowButton b = NSWindowCloseButton; b <= NSWindowZoomButton; b++) [window standardWindowButton:b].hidden = !show;
 }
 
-void wt_keep_awake(void) {
-    IOPMAssertionID id;
-    IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, CFSTR("Watch Together"), &id);
+void wt_keep_awake(bool on) {
+    static IOPMAssertionID id = kIOPMNullAssertionID;
+    if (on == (id != kIOPMNullAssertionID)) return;
+    if (!on) { IOPMAssertionRelease(id); id = kIOPMNullAssertionID; return; }
+    if (IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, CFSTR("Watch Together"), &id) != kIOReturnSuccess) id = kIOPMNullAssertionID;
 }
 
 // Asks for the camera or microphone; answers through `done`.

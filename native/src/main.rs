@@ -27,7 +27,7 @@ mod mac {
         pub fn wt_video_place(view: *mut c_void, webview: *mut c_void, x: f64, y: f64, w: f64, h: f64, show: bool);
         pub fn wt_video_destroy(view: *mut c_void);
         pub fn wt_window_buttons(webview: *mut c_void, show: bool);
-        pub fn wt_keep_awake();
+        pub fn wt_keep_awake(on: bool);
         #[cfg(not(feature = "testing"))]
         pub fn wt_allow(camera: bool, ctx: *mut c_void, done: extern "C" fn(*mut c_void, bool));
         #[cfg(feature = "testing")]
@@ -83,10 +83,7 @@ fn place(window: WebviewWindow, app: State<App>, x: f64, y: f64, w: f64, h: f64,
     #[cfg(target_os = "macos")]
     let _ = window.with_webview(move |page| unsafe { mac::wt_video_place(_picture as _, page.inner(), x, y, w, h, show) });
     #[cfg(windows)]
-    {
-        let scale = window.scale_factor().unwrap_or(1.0);
-        let _ = window.clone().run_on_main_thread(move || video_windows::place(x * scale, y * scale, w * scale, h * scale, show));
-    }
+    let _ = window.run_on_main_thread(move || video_windows::place(x, y, w, h, show));
 }
 
 // ---- the window and the computer
@@ -100,6 +97,14 @@ fn full_screen(window: WebviewWindow, on: Option<bool>) { let now = window.is_fu
 fn window_buttons(window: WebviewWindow, on: bool) {
     #[cfg(target_os = "macos")]
     let _ = window.with_webview(move |page| unsafe { mac::wt_window_buttons(page.inner(), on) });
+}
+/// Only while in a room; in the lobby the screen may sleep as usual.
+#[tauri::command]
+fn awake(on: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe { mac::wt_keep_awake(on) };
+    #[cfg(windows)]
+    video_windows::keep_awake(on);
 }
 #[tauri::command(async)]
 #[allow(unused_variables)]
@@ -133,7 +138,7 @@ fn about(app: AppHandle) -> Value {
 }
 
 #[cfg(feature = "testing")]
-#[tauri::command]
+#[tauri::command(async)]
 fn test_open(app: State<App>, path: String) -> Result<Value, String> { app.player()?.open(&PathBuf::from(path)) }
 #[cfg(feature = "testing")]
 #[tauri::command]
@@ -147,6 +152,9 @@ fn test_photo(window: WebviewWindow, path: String) {
 }
 #[cfg(feature = "testing")]
 #[tauri::command]
+fn test_quit(app: AppHandle) { say_goodbye(&app) }
+#[cfg(feature = "testing")]
+#[tauri::command]
 fn test_log(line: String, done: Option<bool>) { println!("{line}"); if done == Some(true) { std::process::exit(0) } }
 
 #[cfg(target_os = "macos")]
@@ -156,7 +164,7 @@ fn menus(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let line = || PredefinedMenuItem::separator(app);
     let about = AboutMetadata { copyright: Some("Open source, MIT License. Plays movies with mpv and FFmpeg. Calls use PeerJS.".into()), ..Default::default() };
     Menu::with_items(app, &[
-        &Submenu::with_items(app, "Watch Together 2", true, &[&PredefinedMenuItem::about(app, None, Some(about))?, &line()?, &PredefinedMenuItem::hide(app, None)?, &PredefinedMenuItem::hide_others(app, None)?, &line()?, &PredefinedMenuItem::quit(app, None)?])?,
+        &Submenu::with_items(app, "Watch Together 2", true, &[&PredefinedMenuItem::about(app, None, Some(about))?, &line()?, &PredefinedMenuItem::hide(app, None)?, &PredefinedMenuItem::hide_others(app, None)?, &line()?, &item("Quit Watch Together 2", "quit", "CmdOrCtrl+Q")?])?,
         &Submenu::with_items(app, "File", true, &[&item("Open Movie…", "open", "CmdOrCtrl+O")?, &item("Close Movie", "close", "Shift+CmdOrCtrl+W")?, &line()?, &PredefinedMenuItem::close_window(app, None)?])?,
         &Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::undo(app, None)?, &PredefinedMenuItem::redo(app, None)?, &line()?, &PredefinedMenuItem::cut(app, None)?, &PredefinedMenuItem::copy(app, None)?, &PredefinedMenuItem::paste(app, None)?, &PredefinedMenuItem::select_all(app, None)?])?,
         &Submenu::with_items(app, "Playback", true, &[&item("Play or Pause", "play", "CmdOrCtrl+P")?, &item("Back 10 Seconds", "back", "CmdOrCtrl+Left")?, &item("Forward 10 Seconds", "forward", "CmdOrCtrl+Right")?, &line()?, &item("Playback Settings…", "settings", "CmdOrCtrl+,")?])?,
@@ -165,6 +173,14 @@ fn menus(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         &Submenu::with_items(app, "Window", true, &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?])?,
         &Submenu::with_items(app, "Help", true, &[&item("Copy Test Report", "report", "Shift+CmdOrCtrl+R")?])?,
     ])
+}
+
+/// The page gets a moment to tell the room it is leaving, or friends would wait a minute or more for someone who has quit.
+fn say_goodbye(app: &AppHandle) {
+    let _ = app.emit("closing", ());
+    if let Some(window) = app.get_webview_window("main") { let _ = window.hide(); }
+    let app = app.clone();
+    std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_millis(400)); app.exit(0) });
 }
 
 fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -176,7 +192,7 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Edge's engine cancels only its own sound from the microphone unless told to listen to the whole computer; the movie now plays outside it.
     // Without a drawing surface of its own, the window can't keep white patches where a file picker has been.
     #[cfg(windows)]
-    let builder = builder.transparent(true).no_redirection_bitmap(true).additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=SystemLoopbackAsAecReference --autoplay-policy=no-user-gesture-required");
+    let builder = builder.transparent(true).no_redirection_bitmap(true).additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=SystemLoopbackAsAecReference --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows");
     #[cfg(feature = "testing")]
     let builder = match std::env::var("WT_TEST") { Ok(file) => builder.initialization_script(&std::fs::read_to_string(file)?), _ => builder };
     let window = builder.build()?;
@@ -201,22 +217,21 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let picture = receive.recv()?;
         if picture == 0 { return Err("The movie picture couldn't start".into()) }
         let _ = (state.picture.set(picture), state.player.set(player));
-        unsafe { mac::wt_keep_awake() };
         app.set_menu(menus(app.handle())?)?;
-        app.on_menu_event(|app, event| { let _ = app.emit("menu", event.id().as_ref()); });
+        app.on_menu_event(|app, event| if event.id().as_ref() == "quit" { say_goodbye(app) } else { let _ = app.emit("menu", event.id().as_ref()); });
     }
     #[cfg(windows)]
     {
         let picture = video_windows::create(window.hwnd()?.0 as isize).ok_or("The movie picture couldn't start")?;
         let player = Player::new(&[("wid", &picture.to_string()), ("vo", "gpu-next,gpu"), ("gpu-context", "d3d11"), ("force-window", "no"), ("input-cursor", "no"), ("cursor-autohide", "no")])?;
         let _ = (state.picture.set(picture as usize), state.player.set(player));
-        video_windows::keep_awake();
     }
 
     let (tell, fail, complain) = (app.handle().clone(), app.handle().clone(), app.handle().clone());
     state.player()?.watch(move |status| { let _ = tell.emit("player", status); }, move |why| { let _ = fail.emit("player-failed", why); }, move |line| { let _ = complain.emit("player-note", line); });
     let handle = app.handle().clone();
     window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event { api.prevent_close(); say_goodbye(&handle) }
         if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
             *handle.state::<App>().dropped.lock().unwrap() = paths.first().cloned();
             let _ = handle.emit("dropped", ());
@@ -233,8 +248,8 @@ fn main() {
     }));
     builder.plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_clipboard_manager::init())
         .manage(App { player: OnceLock::new(), picture: OnceLock::new(), dropped: Mutex::new(None) })
-        .invoke_handler(tauri::generate_handler![choose, choose_track, open_dropped, close_movie, order, tune, place, copy, full_screen, window_buttons, allow, relays, about,
-            #[cfg(feature = "testing")] test_open, #[cfg(feature = "testing")] test_get, #[cfg(feature = "testing")] test_photo, #[cfg(feature = "testing")] test_log])
+        .invoke_handler(tauri::generate_handler![choose, choose_track, open_dropped, close_movie, order, tune, place, copy, full_screen, window_buttons, awake, allow, relays, about,
+            #[cfg(feature = "testing")] test_open, #[cfg(feature = "testing")] test_get, #[cfg(feature = "testing")] test_photo, #[cfg(feature = "testing")] test_quit, #[cfg(feature = "testing")] test_log])
         .setup(start)
         .build(tauri::generate_context!()).expect("Watch Together couldn't start")
         .run(|app, event| if let tauri::RunEvent::Exit = event {

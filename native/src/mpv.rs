@@ -86,15 +86,15 @@ pub struct Status { pub serial: u64, pub loaded: bool, pub paused: bool, pub pos
 #[derive(Default)]
 struct State { serial: u64, loading: bool, loaded: bool, seeks: u32, seeking: bool, since: Option<Instant> }
 
-pub struct Player { pub mpv: Arc<Mpv>, state: Arc<Mutex<State>> }
+pub struct Player { pub mpv: Arc<Mpv>, state: Arc<Mutex<State>>, opening: Mutex<()> }
 
 const NOT_A_VIDEO: &str = "That file isn't a video this app can read";
 
 impl Player {
     pub fn new(options: &[(&str, &str)]) -> Result<Self, String> {
-        let mpv = Mpv::new(&[&[("keep-open", "yes"), ("hr-seek", "yes"), ("hwdec", "auto-safe"), ("volume-max", "100"), ("audio-client-name", "Watch Together"),
+        let mpv = Mpv::new(&[&[("keep-open", "yes"), ("keep-open-pause", "no"), ("hr-seek", "yes"), ("hwdec", "auto-safe"), ("volume-max", "100"), ("audio-client-name", "Watch Together"),
             ("sub-font-size", "46"), ("sub-border-size", "2.5"), ("sub-margin-y", "28")], options].concat())?;
-        Ok(Player { mpv: Arc::new(mpv), state: Default::default() })
+        Ok(Player { mpv: Arc::new(mpv), state: Default::default(), opening: Mutex::new(()) })
     }
 
     pub fn watch(&self, tell: impl Fn(Status) + Send + 'static, failed: impl Fn(String) + Send + 'static, complain: impl Fn(String) + Send + 'static) {
@@ -126,7 +126,7 @@ impl Player {
                             false
                         }
                         SEEK => { s.seeks = s.seeks.saturating_sub(1); s.seeking = true; false }
-                        PLAYBACK_RESTART => { s.seeking = false; s.loading = false; true }
+                        PLAYBACK_RESTART => { s.seeking = false; if s.loaded { s.loading = false } true }     // not loaded: a late word from the movie before
                         _ => false
                     }
                 };
@@ -158,6 +158,7 @@ impl Player {
     /// Looks at the file with a second, silent player first, so a bad file never disturbs the movie that is open.
     pub fn open(&self, path: &Path) -> Result<Value, String> {
         if !path.is_file() { return Err("That is not a file".into()) }
+        let _one_at_a_time = self.opening.lock().unwrap();                // or the page could hold one movie's details while another plays
         let file = path.to_string_lossy();
         let look = Mpv::new(&[("vo", "null"), ("ao", "null"), ("hwdec", "no"), ("aid", "no")])?;
         look.command(&["loadfile", &file])?;

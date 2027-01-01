@@ -19,7 +19,7 @@ const clock = s => {
 
 let room = null            // everything that lasts as long as one visit to a room
 const log = []             // recent events, for the test report
-const media = { mic: false, cam: false, micTrack: null, camTrack: null }
+const media = { mic: false, cam: false, micTrack: null, camTrack: null, wanted: { mic: false, cam: false }, turn: { mic: 0, cam: 0 } }
 
 function note (line) {
   log.push(new Date().toISOString().slice(11, 19) + ' ' + line)
@@ -57,7 +57,7 @@ async function swap (kind, track) {
   if (!outgoing.getTracks().includes(track)) outgoing.addTrack(track)
   for (const person of room?.people.values() || []) {
     const sender = person.call?.peerConnection?.getSenders().find(s => s.track?.kind === kind)
-    await sender?.replaceTrack(track)
+    await sender?.replaceTrack(outgoing.getTracks().find(t => t.kind === kind))       // it may have changed again meanwhile
   }
 }
 
@@ -77,6 +77,10 @@ async function setMedia (kind, on) {
   const isMic = kind === 'mic'
   const slot = isMic ? 'micTrack' : 'camTrack'
   const label = isMic ? 'microphone' : 'camera'
+  const current = room
+  const turn = ++media.turn[kind]
+  const outdated = () => room !== current || media.turn[kind] !== turn       // left the room or clicked again while the device was starting
+  media.wanted[kind] = on
   if (on) {
     try {
       if (!await native.allow(label)) throw Object.assign(new Error(), { name: 'NotAllowedError' })
@@ -84,24 +88,27 @@ async function setMedia (kind, on) {
         ? await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
         : await openCamera()
       const track = stream.getTracks()[0]
-      if (!room) return track.stop()
+      if (!room || outdated()) return track.stop()
       media[slot]?.stop()
       media[slot] = track
       track.onended = () => { if (media[slot] === track) { toast(`Your ${label} was disconnected`); setMedia(kind, false) } }
       await swap(track.kind, track)
-      if (isMic) room.self.meter = meter(stream)
+      if (outdated()) return
+      if (isMic) { room.self.meter?.stop(); room.self.meter = meter(stream) }
     } catch (error) {
+      if (outdated()) return
       const settings = native.platform === 'darwin' ? 'System Settings > Privacy & Security' : 'Settings > Privacy & security'
       toast(error.name === 'NotAllowedError' ? `Allow the ${label} for this app in ${settings}, then try again`
         : error.name === 'NotFoundError' ? `No ${label} found` : `Couldn't start the ${label}: ${error.message}`)
-      on = false
+      on = media.wanted[kind] = false
     }
   }
   if (!on) {
-    await swap(isMic ? 'audio' : 'video', isMic ? silence : black)
     media[slot]?.stop()
     media[slot] = null
-    if (isMic && room) room.self.meter = null
+    if (isMic && room?.self) { room.self.meter?.stop(); room.self.meter = null }
+    await swap(isMic ? 'audio' : 'video', isMic ? silence : black)
+    if (media.turn[kind] !== turn) return
   }
   media[kind] = on
   const button = $(kind + '-btn')
@@ -109,7 +116,7 @@ async function setMedia (kind, on) {
   button.setAttribute('aria-pressed', on)
   button.title = `Turn ${label} ${on ? 'off' : 'on'}`
   setIcon(button, on ? kind : kind + '-off')
-  if (room) {
+  if (room?.self) {
     room.self.mic = media.mic
     room.self.cam = media.cam
     if (media.cam) room.self.video.srcObject = new MediaStream([media.camTrack])
@@ -121,12 +128,15 @@ async function setMedia (kind, on) {
 function meter (stream) {
   const analyser = audio.createAnalyser()
   analyser.fftSize = 512
-  audio.createMediaStreamSource(stream).connect(analyser)
+  const source = audio.createMediaStreamSource(stream)
+  source.connect(analyser)
   const samples = new Float32Array(analyser.fftSize)
-  return () => {
+  const loudness = () => {
     analyser.getFloatTimeDomainData(samples)
     return Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length)
   }
+  loudness.stop = () => source.disconnect()
+  return loudness
 }
 
 // ---------------------------------------------------------------- people
@@ -194,7 +204,7 @@ function enter (code, hosting) {
   const settings = { config: { iceServers: ICE } }
   const peer = hosting ? new Peer(PREFIX + code, settings) : new Peer(settings)
   const current = room = {
-    code, hosting, peer, name, people: new Map(), waiting: new Map(), duration: 0, hostId: PREFIX + code, entered: false, timers: []
+    code, hosting, peer, name, people: new Map(), waiting: new Map(), missing: new Map(), unsent: [], duration: 0, hostId: PREFIX + code, entered: false, timers: []
   }
   room.timeout = setTimeout(() => fail(room.self
     ? "The room exists, but your two networks don't allow a direct connection. Try another network, such as a phone hotspot."
@@ -218,8 +228,10 @@ function enter (code, hosting) {
     const refuse = why => { data.on('open', () => { data.send({ t: 'refused', why }); setTimeout(() => data.close(), 1000) }) }
     if (about.protocol !== PROTOCOL) return refuse('You have different versions of the app. Everyone needs the same one.')
     if (room.people.has(data.peer)) removePerson(room.people.get(data.peer), '')      // back before we noticed they were gone
+    const stuck = [...room.people.values()].find(p => !p.opened && now() - p.seen > SILENT)
+    if (hosting && stuck && room.people.size >= MAX_PEOPLE - 1) removePerson(stuck, '')     // a try that came to nothing shouldn't keep a seat
     if (hosting && room.people.size >= MAX_PEOPLE - 1) return refuse(`This room is full (${MAX_PEOPLE} people).`)
-    attach(data, about.name)
+    attach(data, about.name, false, room.missing.has(data.peer))
   })
   peer.on('call', call => {
     if (room !== current) return
@@ -234,21 +246,23 @@ function enter (code, hosting) {
     if (room !== current) return
     note('peer error: ' + error.type)
     if (error.type === 'peer-unavailable') {
-      if (!current.entered) fail('No room with that code. Is the person who created it still in the room?')
-      else if (current.lost && ++current.lost.missing >= 4) leave(`${current.lost.name} hosts this room and has left. Join again with the same code once they are back.`)
+      if (!current.entered) return fail('No room with that code. Is the person who created it still in the room?')
+      const person = [...current.people.values()].find(p => !p.opened && String(error.message).includes(p.id))
+      if (current.missing.has(person?.id)) current.missing.get(person.id).next = now() + 20
+      if (person) removePerson(person, '')           // no answer there yet, so this try is over; the next one comes soon
     }
-    else if (!current.entered) fail('Could not connect: ' + error.message)
+    else if (!current.entered) leave('Could not connect: ' + error.message, 'could not connect')
   })
 }
 
-function connect (id, name) {
-  attach(room.peer.connect(id, options({ protocol: PROTOCOL, name: room.name })), name, true)
+function connect (id, name, again = false) {
+  attach(room.peer.connect(id, options({ protocol: PROTOCOL, name: room.name })), name, true, again)
 }
 
-function attach (data, name, calling = false) {
+function attach (data, name, calling = false, again = false) {
   const current = room
   const person = addPerson(data.peer, name)
-  person.data = data
+  Object.assign(person, { data, calling, again })
   room.people.set(person.id, person)
   const inUse = () => room === current && room.people.get(person.id) === person
   data.on('open', () => {
@@ -256,12 +270,14 @@ function attach (data, name, calling = false) {
     person.seen = now()
     person.opened = true
     sendTo(person, hello())
-    if (calling) answer(person, room.peer.call(person.id, outgoing), true)
+    callAgain(person)
     if (room.hosting) {
       const others = [...room.people.values()].filter(p => p !== person && p.data.open).map(p => ({ id: p.id, name: p.name }))
       sendTo(person, { t: 'welcome', name: room.name, others })
     }
-    if (!calling) sayInChat(null, person.name + ' joined')
+    if (room.missing.delete(person.id)) sayInChat(null, person.name + ' is back')
+    else if (!calling) sayInChat(null, person.name + ' joined')
+    layout()
   })
   data.on('data', message => {
     if (!inUse() || !message || typeof message !== 'object') return
@@ -274,16 +290,30 @@ function attach (data, name, calling = false) {
   if (call) { room.waiting.delete(person.id); answer(person, call) }
 }
 
+// Voice and picture have a connection of their own, which can fail while the other one lives on. Whoever called first calls again.
+function callAgain (person) {
+  if (!person.calling || !person.opened || room.peer.disconnected || room.peer.destroyed) return
+  const waited = now() - (person.called ?? -Infinity)
+  const state = person.call?.peerConnection?.connectionState
+  if (['new', 'connecting'].includes(state) ? waited < JOIN : state && state !== 'failed' && state !== 'closed') return
+  if (waited < 5) return
+  if (person.called) note('calling again')
+  person.called = now()
+  answer(person, room.peer.call(person.id, outgoing), true)
+}
+
 function answer (person, call, outgoingCall = false) {
+  if (person.call && person.call !== call) person.call.close()
   person.call = call
   if (!outgoingCall) call.answer(outgoing)
   call.on('stream', stream => {
-    if (person.video.srcObject === stream) return
+    if (person.call !== call || person.video.srcObject === stream) return
     person.video.srcObject = stream
     // A video element stays silent until its first picture, which never comes while the
     // camera is off. So the voice gets a player of its own that has no picture to wait for.
     person.sound.srcObject = new MediaStream(stream.getAudioTracks())
     person.sound.play().catch(error => note('voice: ' + error.message))
+    person.meter?.stop()
     person.meter = meter(stream)
   })
   call.on('error', error => note('call error: ' + error.type))
@@ -314,7 +344,7 @@ function receive (person, m) {
     for (const other of Array.isArray(m.others) ? m.others.slice(0, MAX_PEOPLE - 2) : []) {
       if (typeof other?.id === 'string' && !room.people.has(other.id)) connect(other.id, text(other.name, 24))
     }
-  } else if (m.t === 'refused' && isHost && !room.entered) fail(text(m.why, 200))
+  } else if (m.t === 'refused' && isHost && (!room.entered || room.lost)) leave(text(m.why, 200), 'the host turned us away')
 }
 
 // `gone` means they said goodbye, so there is no point in waiting for them.
@@ -323,30 +353,47 @@ function removePerson (person, how = person.opened ? ' lost connection' : ' coul
   person.call?.close()
   person.data.close()
   person.sound.srcObject = null
+  person.meter?.stop()
   person.tile.remove()
   layout()
   room.host?.remove(person.id)
   if (person.id === room.hostId) {
     if (!room.entered) return fail('Could not reach that room.')
-    if (gone) return leave(`${person.name} hosts this room and has left. Join again with the same code once they are back.`)
+    if (gone) return leave(`${person.name} has left, so this room is closed. Ask them for a new room code.`, 'the host left')
     lose(person)
-  } else if (how) sayInChat(null, person.name + how)
+  } else if (gone) { room.missing.delete(person.id); sayInChat(null, person.name + how) }
+  else if (how && !room.missing.has(person.id)) {
+    sayInChat(null, person.name + how)
+    if (!room.hosting) room.missing.set(person.id, { name: person.name, since: now(), next: 0 })
+  }
+}
+
+// Two guests who lost each other keep trying while both are still in the room. One side does the calling, or they'd cross.
+function findMissing () {
+  for (const [id, friend] of room.missing) {
+    if (now() - friend.since > GIVE_UP) room.missing.delete(id)
+    else if (room.self.id < id && now() >= friend.next && !room.people.has(id) && !room.peer.disconnected) {
+      friend.next = now() + 4
+      connect(id, friend.name, true)
+    }
+  }
 }
 
 // The host went quiet: stay in the room, keep the movie as it is, and keep knocking.
 function lose (host) {
   const current = room
   if (!room.lost) {
-    room.lost = { name: host.name, since: now(), missing: 0 }
+    room.lost = { name: host.name, since: now(), tries: 0 }
     sayInChat(null, `Lost the connection to ${host.name}. Reconnecting…`)
     note('reconnecting')
   }
   $('link').textContent = 'Reconnecting…'
-  if (now() - room.lost.since > GIVE_UP) return leave(`Couldn't get back to ${host.name}'s room. Check your internet connection, then join again with the same code.`)
+  if (now() - room.lost.since > GIVE_UP) return leave(`Couldn't get back to ${host.name}'s room. They may have quit, or one of you is offline. If they are still in the room, the same code works.`, 'gave up reconnecting')
   clearTimeout(room.knock)
   room.knock = setTimeout(() => {
     if (room !== current || !room.lost || room.people.has(room.hostId)) return
     if (room.peer.disconnected && !room.peer.destroyed) { room.peer.reconnect(); return lose(host) }
+    room.lost.tries++
     connect(room.hostId, host.name)
   }, 2000)
 }
@@ -355,12 +402,14 @@ function returned () {
   note(`reconnected after ${Math.round(now() - room.lost.since)} s`)
   room.lost = null
   sayInChat(null, 'Reconnected.')
+  for (const message of room.unsent.splice(0)) sendTo(room.people.get(room.hostId), { t: 'chat', text: message })
   room.member.rejoin()
   if (room.duration) sendAll(hello())
 }
 
 function entered () {
   room.entered = true
+  native.awake(true)
   clearTimeout(room.timeout)
   busy(false)
   $('lobby').hidden = true
@@ -384,16 +433,19 @@ function everySecond () {
   room.host?.tick()
   sendAll({ t: 'ping', at: now() })
   for (const person of [...room.people.values()]) {
-    if (now() - person.seen > (person.opened ? SILENT : room.lost && person.id === room.hostId ? 20 : JOIN)) { note(person.name + ' timed out'); removePerson(person) }
+    if (now() - person.seen > (person.opened ? SILENT : room.lost?.tries === 1 && person.id === room.hostId ? 20 : JOIN)) { note('a friend timed out'); removePerson(person) }
     if (!room) return
+    callAgain(person)
   }
+  if (!room.hosting) findMissing()
 }
 
 function fail (message) {
   leave(message)
 }
 
-function leave (message = '') {
+// `logged` stands in for a message that names someone: test reports are for sharing.
+function leave (message = '', logged = message) {
   const old = room
   if (!old) return
   for (const p of old.people.values()) sendTo(p, { t: 'bye' })
@@ -402,7 +454,8 @@ function leave (message = '') {
   clearTimeout(old.timeout)
   old.timers.forEach(clearInterval)
   setTimeout(() => old.peer.destroy(), 300)        // long enough for the goodbye to go out
-  for (const p of old.people.values()) p.sound.srcObject = null
+  for (const p of old.people.values()) { p.sound.srcObject = null; p.meter?.stop() }
+  old.self?.meter?.stop()
   $('tiles').textContent = ''
   setMedia('mic', false)
   setMedia('cam', false)
@@ -415,7 +468,8 @@ function leave (message = '') {
   $('lobby-error').textContent = message
   if (film.loaded) film.order({ paused: true, speed: 1 })
   native.windowButtons(true)
-  if (message) note(message)
+  native.awake(false)
+  if (logged) note(logged)
 }
 
 function busy (on) {
@@ -426,7 +480,8 @@ function busy (on) {
 
 // ---------------------------------------------------------------- the movie
 
-const film = new Movie({ native, now, problem: toast, shape: () => layout() })
+native.closeMovie()          // after a reload the player may still be playing the last one
+const film = new Movie({ native, now, shape: () => layout(), problem (why) { toast(why); if (room?.entered) closeMovie(); else film.close() } })
 let dragging = false
 let subtitles = -1
 
@@ -537,17 +592,22 @@ const setSubtitleSize = size => { $('subtitle-size').value = size; native.tune('
 $('subtitle-size').onchange = () => setSubtitleSize($('subtitle-size').value)
 setSubtitleSize(localStorage.getItem('subtitle-size') || '1')
 $('faces').value = localStorage.getItem('faces') || 'auto'
-$('faces').onchange = () => { localStorage.setItem('faces', $('faces').value); layout() }
+const setFaces = side => { $('faces').value = side; localStorage.setItem('faces', side); layout() }
+$('faces').onchange = () => setFaces($('faces').value)
 $('speed').onchange = () => { room.member.act({ speed: Number($('speed').value) }); $('speed').blur(); drawMovie() }
 addEventListener('pointerdown', event => {
   if (!$('settings').hidden && !event.target.closest('#settings, #settings-btn')) showSettings(false)
 })
 
 function movieLoaded (duration) {
-  const changed = room.lastDuration && Math.abs(room.lastDuration - duration) > 1
+  // A different movie starts the room from the beginning, but not when one person opens a wrong file halfway through.
+  const changed = room.lastDuration && Math.abs(room.lastDuration - duration) > 1 &&
+    (room.member.clock() > room.lastDuration * 0.9 || ![...room.people.values()].some(p => p.duration))
   const shared = [...room.people.values()].some(p => Math.abs(p.duration - duration) <= 2)
-  room.duration = room.lastDuration = duration
-  room.member.loaded(duration, Boolean(changed && !shared))
+  room.duration = duration
+  const fresh = Boolean(changed && !shared)
+  if (fresh || shared || !room.lastDuration) room.lastDuration = duration          // what the room is watching
+  room.member.loaded(duration, fresh)
   sendAll(hello())
   for (const person of room.people.values()) compare(person)
 }
@@ -593,10 +653,11 @@ function layout () {
   if (!room?.self) return
   const { clientWidth: W, clientHeight: H } = $('stage')
   const hasMovie = film.loaded
-  const people = [room.self, ...room.people.values()]
+  const everyone = [room.self, ...room.people.values()]
+  const people = everyone.filter(p => p.opened || !p.again)          // no flashing tiles while trying to get someone back
   const showFaces = $('people-btn').getAttribute('aria-pressed') === 'true'
   const shown = hasMovie ? (showFaces ? people.filter(p => p.cam) : []) : people
-  for (const p of people) p.tile.hidden = !shown.includes(p)
+  for (const p of everyone) p.tile.hidden = !shown.includes(p)
   const tiles = $('tiles')
   const place = (element, x, y, w, h) => Object.assign(element.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' })
   const size = width => { for (const p of shown) Object.assign(p.tile.style, { width: Math.floor(width) + 'px', height: Math.floor(width * 9 / 16) + 'px' }) }
@@ -617,11 +678,11 @@ function layout () {
   }
   if (!n) return place($('screen'), 0, 0, W, H)
   const ratio = film.info.video.width / film.info.video.height || 16 / 9
-  const most = { row: Math.min(H * 0.45, (W / n) * 9 / 16), column: Math.min(W * 0.45, (H / n) * 16 / 9) }
-  const row = Math.min(faceSize.row ? Math.max(faceSize.row, 72) : Math.min(Math.max(H - W / ratio, 96), 200), most.row)
-  const column = Math.min(faceSize.column ? Math.max(faceSize.column, 110) : Math.min(Math.max(W - H * ratio, 150), 320), most.column)
-  const area = (w, h) => Math.min(w, h * ratio)
   const side = $('faces').value
+  const own = side === 'auto' ? {} : faceSize                        // sizes chosen by dragging count for Top and Right only
+  const row = Math.min(own.row ? Math.min(Math.max(own.row, 72), H * 0.45) : Math.min(Math.max(H - W / ratio, 96), 200), (W / n) * 9 / 16)
+  const column = Math.min(own.column ? Math.min(Math.max(own.column, 110), W * 0.45) : Math.min(Math.max(W - H * ratio, 150), 320), (H / n) * 16 / 9)
+  const area = (w, h) => Math.min(w, h * ratio)
   if (side === 'top' || (side !== 'right' && area(W, H - row) >= area(W - column, H))) {
     place($('screen'), 0, row, W, H - row)
     place(tiles, 0, 0, W, row)
@@ -644,7 +705,7 @@ function layout () {
 function showPicture () {
   const show = Boolean(room?.entered && film.loaded && !$('screen').hidden)
   const box = $('screen').getBoundingClientRect()
-  const key = [show, box.x, box.y, box.width, box.height].join()
+  const key = [show, box.x, box.y, box.width, box.height, devicePixelRatio].join()
   if (key !== showPicture.last) { showPicture.last = key; native.place(box, show) }
   if (!show) return
   const controls = !$('room').classList.contains('idle') && !$('room').classList.contains('collapsed')
@@ -653,20 +714,25 @@ function showPicture () {
   if (position !== showPicture.position) { showPicture.position = position; native.tune('sub-pos', position) }
 }
 
-// Dragging the line between the faces and the movie sizes the faces; a double-click hands the size back to the app.
+// Dragging the line between the faces and the movie sizes the faces, which settles the side they are on too.
+// Choosing Automatic, or a double-click on the line, hands both back to the app.
 const faceSize = (() => { try { return { row: 0, column: 0, ...JSON.parse(localStorage.getItem('face-size')) } } catch { return { row: 0, column: 0 } } })()
 const keepFaceSize = () => { localStorage.setItem('face-size', JSON.stringify(faceSize)); layout() }
 $('divider').onpointerdown = event => { $('divider').setPointerCapture(event.pointerId); event.preventDefault() }
 $('divider').onpointermove = event => {
   if (!$('divider').hasPointerCapture(event.pointerId)) return
   const stage = $('stage').getBoundingClientRect()
+  if ($('faces').value === 'auto') setFaces($('divider').className === 'across' ? 'top' : 'right')
   if ($('divider').className === 'across') faceSize.row = Math.round(event.clientY - stage.top)
   else faceSize.column = Math.round(stage.right - event.clientX)
   layout()
 }
 $('divider').onpointerup = keepFaceSize
-$('divider').ondblclick = () => { faceSize[$('divider').className === 'across' ? 'row' : 'column'] = 0; keepFaceSize() }
+$('divider').ondblclick = () => { faceSize[$('divider').className === 'across' ? 'row' : 'column'] = 0; keepFaceSize(); setFaces('auto') }
 new ResizeObserver(layout).observe($('stage'))
+// Moving to a screen with another scale leaves the page's own sizes as they were.
+const watchScale = () => matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', () => { showPicture(); watchScale() }, { once: true })
+watchScale()
 
 // Controls fade while the movie plays and the pointer rests.
 function wake () {
@@ -704,7 +770,7 @@ async function measure () {
   if (room.lost) return
   for (const person of room.people.values()) {
     const pc = person.call?.peerConnection
-    if (!pc) continue
+    if (!pc) { person.route = person.opened ? 'no call' : 'connecting'; person.stats = 'no call'; continue }
     const stats = [...(await pc.getStats()).values()]
     if (room !== current) return
     const byId = id => stats.find(s => s.id === id)
@@ -716,7 +782,7 @@ async function measure () {
       `video ${video?.frameWidth || 0}x${video?.frameHeight || 0} at ${video?.framesPerSecond || 0} fps, ` +
       `audio packets ${sound?.packetsReceived || 0} (${sound?.packetsLost || 0} lost)`
   }
-  const people = [...room.people.values()]
+  const people = [...room.people.values()].filter(p => p.opened || !p.again)
   $('link').textContent = people.length
     ? people.map(p => `${p.name}: ${p.route || 'connecting'}, ${Math.round(p.rtt * 1000)} ms`).join('  ·  ')
     : 'Waiting for someone to join'
@@ -768,8 +834,8 @@ const commands = {
   back: () => film.loaded && jump(-10),
   forward: () => film.loaded && jump(10),
   settings: () => film.loaded && showSettings($('settings').hidden),
-  mic: () => setMedia('mic', !media.mic),
-  cam: () => setMedia('cam', !media.cam),
+  mic: () => setMedia('mic', !media.wanted.mic),
+  cam: () => setMedia('cam', !media.wanted.cam),
   people () {
     $('people-btn').setAttribute('aria-pressed', $('people-btn').getAttribute('aria-pressed') !== 'true')
     layout()
@@ -796,11 +862,16 @@ $('film').ondblclick = () => perform('full')
 // On Windows there is no menu to carry the shortcuts.
 const shortcuts = { o: 'open', W: 'close', p: 'play', arrowleft: 'back', arrowright: 'forward', ',': 'settings', C: 'code', d: 'mic', e: 'cam', H: 'collapse', F: 'people', M: 'chat', R: 'report' }
 if (native.platform === 'win32') addEventListener('keydown', event => {
+  if (['F3', 'F5', 'F7'].includes(event.code)) return event.preventDefault()         // Edge's own: find, reload, caret browsing
   if (!event.ctrlKey || event.altKey) return
   const key = event.key.toLowerCase()
   const name = shortcuts[event.shiftKey ? key.toUpperCase() : key]
-  if (name || key === 'r') { event.preventDefault(); if (name) perform(name) }       // never reload the page
+  const moves = name === 'back' || name === 'forward'
+  if (moves && event.target.matches('input:not([type=range])')) return               // there it moves by a word
+  if (name || ['KeyR', 'KeyF', 'KeyG', 'KeyJ', 'KeyS', 'KeyU'].includes(event.code)) event.preventDefault()
+  if (name && (!event.repeat || moves)) perform(name)
 }, true)
+addEventListener('contextmenu', event => { if (!event.target.matches('input:not([type=range])')) event.preventDefault() })      // it offers to reload the page
 addEventListener('keydown', event => {
   if (!room?.entered || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key === 'Escape') { if ($('settings').hidden) native.fullScreen(false); else { showSettings(false); $('settings-btn').focus() } return }
@@ -816,11 +887,14 @@ $('chat-form').onsubmit = event => {
   const message = text($('chat-input').value.trim(), 1000)
   if (!message) return
   sendAll({ t: 'chat', text: message })
+  if (room.lost) room.unsent.push(message)
   sayInChat(room.name, message)
   $('chat-input').value = ''
 }
 $('seek').oninput = () => { dragging = true; drawMovie() }
 $('seek').onchange = () => { dragging = false; room.member.act({ pos: Number($('seek').value) }); drawMovie(); $('seek').blur() }
+// Letting go where you started counts as no change, so the browser doesn't mention it.
+for (const name of ['pointerup', 'pointercancel']) addEventListener(name, () => setTimeout(() => { if (dragging) { dragging = false; drawMovie() } }, 50))
 const setVolume = value => { film.setVolume(value); $('volume').value = value; $('volume').style.setProperty('--done', value * 100 + '%'); localStorage.setItem('volume', value) }
 $('volume').oninput = () => setVolume(Number($('volume').value))
 setVolume(Math.min(1, Math.max(0, Number(localStorage.getItem('volume') ?? 1))))
@@ -831,4 +905,5 @@ addEventListener('drop', event => {
 })
 const complaints = new Set()
 native.onPlayerNote(line => { if (complaints.size < 12 && !complaints.has(line)) { complaints.add(line); note(text(line, 160)) } })
+native.onClosing(() => leave())
 native.onDropped(() => { if (room?.entered) openMovie(native.openDropped()) })

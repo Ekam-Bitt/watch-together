@@ -16,6 +16,6 @@ run(async () => {
   }
   await comeBack('dead network', () => { const d = friend().data; d.send = () => {}; d.removeAllListeners('data') })
   await comeBack('cut off', () => { friend().data.peerConnection.close(); friend().call.peerConnection.close(); friend().data.close() })
-  leave(); await T.sleep(800)
   await T.log(JSON.stringify(log.slice(-8)))
+  __TAURI__.core.invoke('test_quit'); await T.sleep(4000); T.check('quitting closes the app', false)
 })

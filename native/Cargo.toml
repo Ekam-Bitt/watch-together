@@ -1,6 +1,6 @@
 [package]
 name = "watch-together"
-version = "2.0.0-beta.4"
+version = "2.0.0-beta.5"
 description = "Watch your own copy of a movie in sync with friends, with video, voice and chat."
 license = "MIT"
 edition = "2021"
@@ -19,7 +19,7 @@ serde_json = "1"
 os_info = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 tauri-build = "2.8"

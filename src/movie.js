@@ -3,10 +3,11 @@
 (function (root) {
   class Movie {
     constructor ({ native, now, problem, shape = () => {} }) {
-      Object.assign(this, { native, now, shape, info: null, want: true, audio: 0, audioDelay: 0, subtitleDelay: 0, serial: 0, speed: 1, target: undefined, last: null, at: 0 })
+      Object.assign(this, { native, now, shape, info: null, want: true, audio: 0, audioDelay: 0, subtitleDelay: 0, serial: 0, speed: 1, target: undefined, last: null, at: 0, pos: 0 })
       native.onPlayer(s => {
         this.last = s
         this.at = now()
+        if (s.loaded) this.pos = s.pos
         if (s.serial >= this.serial && !s.moving) this.target = undefined
         const v = this.info?.video
         if (v && s.aspect > 0 && Math.abs(s.aspect - v.width / v.height) > 0.01) { v.width = v.height * s.aspect; shape() }
@@ -20,18 +21,18 @@
       const current = s?.loaded && s.serial >= this.serial
       const passed = current && !s.paused && !s.moving && !s.eof ? Math.min(1, this.now() - this.at) * s.speed : 0
       return {
-        loaded: this.loaded, paused: this.want, pos: this.target ?? (s?.loaded ? s.pos + passed : 0), duration: this.info?.duration || 0,
+        loaded: this.loaded, paused: this.want, pos: this.target ?? this.pos + passed, duration: this.info?.duration || 0,
         eof: Boolean(current && s.eof), moving: !current || s.moving
       }
     }
 
     load (info) {
-      Object.assign(this, { info, want: true, audioDelay: 0, subtitleDelay: 0, target: undefined, speed: 1, audio: Math.max(0, info.audio.findIndex(a => a.chosen)) })
+      Object.assign(this, { info, want: true, pos: 0, audioDelay: 0, subtitleDelay: 0, target: undefined, speed: 1, audio: Math.max(0, info.audio.findIndex(a => a.chosen)) })
       if (info.audio.length) this.native.tune('aid', info.audio[this.audio].id)
     }
 
     close () {
-      Object.assign(this, { info: null, want: true, target: undefined, last: null })
+      Object.assign(this, { info: null, want: true, pos: 0, target: undefined, last: null })
       this.native.closeMovie()
     }
 

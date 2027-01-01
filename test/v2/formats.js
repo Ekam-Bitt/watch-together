@@ -11,6 +11,8 @@ run(async () => {
         slowest = Math.max(slowest, performance.now() - from); const at = Number(await T.get('time-pos')); if (Math.abs(at - t) > 0.09) bad.push(`${t}: at ${at}`)
       }
       room.member.act({ pos: 57.5, paused: false }); await T.until('end', () => film.status().eof, 8)
+      // What a friend's player is told when someone else rewinds: where to go, with no word about playing.
+      film.order({ seek: 30 }); await T.sleep(1200); const rewound = film.status().pos; if (rewound < 30.4 || rewound > 32.5) bad.push('stuck after a rewind from the end at ' + rewound)
       room.member.act({ pos: 20, paused: false }); await T.sleep(1200); const again = film.status().pos; if (again < 20.4 || again > 22.5) bad.push('restart at ' + again)
       room.member.act({ paused: true })
       const sound = await T.get('audio-codec-name'); if (film.info.audio.length && !sound) bad.push('no sound')
@@ -18,4 +20,10 @@ run(async () => {
       T.check(f, !bad.length, [film.info.video.codec, sound, film.last.decoder, 'slowest jump ' + Math.round(slowest) + ' ms', ...bad].join(', '))
     } catch (e) { T.check(f, false, String(e)) }
   }
+  const [one, two] = FILES.filter(f => f !== 'broken.mkv'); let mixed = 0
+  for (let i = 0; i < 10; i++) {
+    let last; const go = f => open(f).then(info => { last = info.name })
+    await Promise.all([go(one), T.sleep(i % 5).then(() => go(two))]); if (!(await T.get('path')).endsWith('/' + last)) mixed++
+  }
+  T.check('two movies opened at once: the page and the player agree', !mixed, mixed + ' of 10 mixed up')
 })

@@ -2,8 +2,8 @@
 //! a second, black window that always sits directly behind the see-through one and follows it about.
 use std::sync::Mutex;
 use windows_sys::Win32::{
-    Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{LibraryLoader::GetModuleHandleW, Power::*},
-    UI::{Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass}, WindowsAndMessaging::*},
+    Foundation::*, Graphics::{Dwm::*, Gdi::*}, System::{LibraryLoader::GetModuleHandleW, Power::*, Threading::GetCurrentProcessId},
+    UI::{Accessibility::{SetWinEventHook, HWINEVENTHOOK}, Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass}, WindowsAndMessaging::*},
 };
 
 #[derive(Clone, Copy)]
@@ -31,6 +31,7 @@ pub fn create(app: isize) -> Option<isize> {
         DwmSetWindowAttribute(back, DWMWA_BORDER_COLOR as u32, (&raw const no_border).cast(), 4);
         *WINDOWS.lock().unwrap() = Some(Windows { app, back: back as isize, movie: movie as isize, place: (0, 0, 16, 16), show: false });
         SetWindowSubclass(app as HWND, Some(follow), 1, 0);
+        SetWinEventHook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED, std::ptr::null_mut(), Some(cloaked), GetCurrentProcessId(), 0, WINEVENT_OUTOFCONTEXT);
         arrange();
         Some(movie as isize)
     }
@@ -48,6 +49,13 @@ unsafe extern "system" fn follow(window: HWND, message: u32, w: WPARAM, l: LPARA
         _ => {}
     }
     result
+}
+
+/// Going to another virtual desktop hides ("cloaks") the app without sending it a message, and would leave the black window behind on every desktop.
+unsafe extern "system" fn cloaked(_: HWINEVENTHOOK, event: u32, window: HWND, object: i32, _: i32, _: u32, _: u32) {
+    let Some(all) = windows() else { return };
+    if window != all.app as HWND || object != OBJID_WINDOW { return }
+    if event == EVENT_OBJECT_CLOAKED { ShowWindow(all.back as HWND, SW_HIDE); } else { arrange() }
 }
 
 /// Puts the black window exactly behind the app's, and the movie where the page left its hole.
@@ -74,6 +82,7 @@ fn arrange() {
     }
 }
 
+/// In the screen's own pixels, measured from the top left of the page.
 pub fn place(x: f64, y: f64, w: f64, h: f64, show: bool) {
     if let Some(all) = WINDOWS.lock().unwrap().as_mut() {
         if show { all.place = (x.round() as i32, y.round() as i32, w.round().max(1.0) as i32, h.round().max(1.0) as i32) }
@@ -81,4 +90,5 @@ pub fn place(x: f64, y: f64, w: f64, h: f64, show: bool) {
     }
     arrange();
 }
-pub fn keep_awake() { unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) }; }
+/// Always from the main thread: Windows remembers this per thread.
+pub fn keep_awake(on: bool) { unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS }) }; }
