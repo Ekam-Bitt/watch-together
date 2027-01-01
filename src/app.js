@@ -292,7 +292,7 @@ function attach (data, name, calling = false, again = false) {
 
 // Voice and picture have a connection of their own, which can fail while the other one lives on. Whoever called first calls again.
 function callAgain (person) {
-  if (!person.calling || !person.opened || room.peer.disconnected || room.peer.destroyed) return
+  if (room.people.get(person.id) !== person || !person.calling || !person.opened || room.peer.disconnected || room.peer.destroyed) return
   const waited = now() - (person.called ?? -Infinity)
   const state = person.call?.peerConnection?.connectionState
   if (['new', 'connecting'].includes(state) ? waited < JOIN : state && state !== 'failed' && state !== 'closed') return

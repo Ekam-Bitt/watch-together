@@ -1,6 +1,6 @@
 [package]
 name = "watch-together"
-version = "2.0.0-beta.5"
+version = "2.0.0"
 description = "Watch your own copy of a movie in sync with friends, with video, voice and chat."
 license = "MIT"
 edition = "2021"

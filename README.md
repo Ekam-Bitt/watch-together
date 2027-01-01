@@ -5,14 +5,16 @@
 ![Two friends on a video call above the movie, with the playback controls below](docs/screenshot.png)
 
 - **In sync.** Anyone can play, pause or jump, and everyone follows. If one computer falls behind, the others wait for it.
-- **Original quality.** Each person plays their own file, so nothing is streamed or squeezed. The movie never leaves your computer.
-- **On a call.** Video, voice and chat for up to four people, in the same window as the movie.
+- **Original quality.** Each person plays their own file with [mpv](https://mpv.io), so nothing is streamed, converted or squeezed. It opens almost anything: MKV, MP4, AVI, HEVC, AV1, surround sound. The movie never leaves your computer.
+- **On a call.** Video, voice and chat for up to four people, in the same window as the movie. Drag the line between them to make the faces bigger or smaller.
+- **Hard to shake off.** If someone's internet drops, the movie keeps playing and the app finds its way back to the room.
 - **Easy to join.** A room code is three short words, like `cake-kiwi-jeep`. No account.
 - **The usual player settings.** Audio tracks, subtitles, delays, speed, and separate audio or subtitle files.
+- **Small.** The Mac download is 10 MB, and the Windows installer 35 MB.
 
 ## Download
 
-Get the latest version from the [Releases page](https://github.com/Ekam-Bitt/watch-together/releases/latest). Everyone in a room needs the same version.
+Get the latest version from the [Releases page](https://github.com/Ekam-Bitt/watch-together/releases/latest). Version 2 can share a room with version 1, but works best when everyone has it.
 
 | | File | Needs |
 |---|---|---|
@@ -24,6 +26,9 @@ The app isn't signed by a registered developer, so the first time you open it:
 - **Mac:** close the warning, then go to System Settings > Privacy & Security and click **Open Anyway**.
 - **Windows:** click **More info**, then **Run anyway**.
 
+Coming from version 1? On Windows, run the new installer and it takes the old one's place. On a Mac, drag the new app onto Applications and choose **Replace**.
+You will be asked about the camera and microphone again.
+
 ## How to use it
 
 1. One person clicks **Create Room** and shares the code at the top.
@@ -31,6 +36,8 @@ The app isn't signed by a registered developer, so the first time you open it:
 3. Everyone clicks **Open Movie** and picks their own copy.
 
 Keys: Space plays or pauses, ← and → jump 10 seconds, F is full screen, M mutes you, H hides the controls.
+
+**Faces** in the playback settings (the gear) puts them on top, on the right, or wherever they leave the most room for the movie.
 
 ## Privacy
 
@@ -50,17 +57,22 @@ It is enough for one person to have it.
 
 ## Development
 
-This branch is version 2, an experiment: the system's own web view for controls and calls, and mpv for the movie, in one window.
-It can share a room with version 1. You need [Rust](https://rustup.rs), and Docker for the Windows version.
+The system's own web view shows the controls and carries the calls, mpv plays the movie, and a small [Tauri](https://tauri.app) program in Rust holds them together in one window.
+Building needs an Apple Silicon Mac with [Rust](https://rustup.rs), and Docker for the Windows version. The tests need [Node](https://nodejs.org) 22 or later.
 
 | Command | What it does |
 |---|---|
 | `build/libraries.sh` | Fetches mpv and builds its AV1 decoder. Once, before anything else. |
 | `build/mac.sh` | Makes the Mac app and its `.dmg` in `dist/` |
-| `build/windows.sh` | Makes the Windows installer and zip, on a Mac with Docker |
-| `npm test` | Tests the sync logic |
-| `APP_NAME="WT2 Test" APP_ID=test.wt2 build/mac.sh --features testing` | Makes a copy that the scripts in `test/v2/` can drive |
-| `test/v2/two.sh MOVIE` | Two copies call each other, watch in sync, and lose and regain their connection |
+| `build/windows.sh` | Makes the Windows installer and zip in `dist/`, using Docker |
+| `npm test` | Tests the sync logic, and whole rooms over a simulated network that gets cut and repaired |
+
+To test the real app on a Mac, make a copy that scripts can drive, then let two of them call each other, watch in sync, and lose and regain their connection:
+
+```sh
+APP_NAME="Watch Together Test" APP_ID=test.watch-together build/mac.sh --features testing
+test/app/two.sh MOVIE
+```
 
 How it fits together:
 

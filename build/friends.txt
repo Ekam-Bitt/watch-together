@@ -1,7 +1,7 @@
 WATCH TOGETHER
 
 You need your own copy of the movie. Headphones are recommended.
-Everyone needs the same version of the app.
+It works best when everyone has the newest version of the app.
 
 OPENING IT ON WINDOWS
 1. Run the Setup file. If you have the zip instead, unzip the whole folder

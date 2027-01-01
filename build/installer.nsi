@@ -3,8 +3,8 @@
 Unicode true
 SetCompressor /SOLID lzma
 !include MUI2.nsh
-!define NAME "Watch Together 2"
-!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WatchTogether2"
+!define NAME "Watch Together"
+!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WatchTogether"
 
 Name "${NAME}"
 OutFile "${OUTPUT}"

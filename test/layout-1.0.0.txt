@@ -1,0 +1,41 @@
+function layout () {
+  if (!room?.self) return
+  const { clientWidth: W, clientHeight: H } = $('stage')
+  const hasMovie = film.loaded
+  const people = [room.self, ...room.people.values()]
+  const showFaces = $('people-btn').getAttribute('aria-pressed') === 'true'
+  const shown = hasMovie ? (showFaces ? people.filter(p => p.cam) : []) : people
+  for (const p of people) p.tile.hidden = !shown.includes(p)
+  const tiles = $('tiles')
+  const place = (element, x, y, w, h) => Object.assign(element.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' })
+  const size = width => { for (const p of shown) Object.assign(p.tile.style, { width: Math.floor(width) + 'px', height: Math.floor(width * 9 / 16) + 'px' }) }
+  $('screen').hidden = !hasMovie
+  tiles.className = ''
+  const n = shown.length
+  if (!hasMovie) {
+    tiles.className = 'grid'
+    place(tiles, 16, 48, W - 32, H - 130)
+    let best = 0
+    for (let columns = 1; columns <= n; columns++) {
+      const rows = Math.ceil(n / columns)
+      best = Math.max(best, Math.min((W - 32 - 12 * (columns - 1)) / columns, ((H - 130 - 12 * (rows - 1)) / rows) * 16 / 9))
+    }
+    return size(best - 1)
+  }
+  if (!n) return place($('screen'), 0, 0, W, H)
+  const ratio = film.info.video.width / film.info.video.height || 16 / 9
+  const row = Math.min(Math.max(H - W / ratio, 96), 200, (W / n) * 9 / 16)
+  const column = Math.min(Math.max(W - H * ratio, 150), 320, (H / n) * 16 / 9)
+  const area = (w, h) => Math.min(w, h * ratio)
+  const side = $('faces').value
+  if (side === 'top' || (side !== 'right' && area(W, H - row) >= area(W - column, H))) {
+    place($('screen'), 0, row, W, H - row)
+    place(tiles, 0, 0, W, row)
+    size((row - 8) * 16 / 9)
+  } else {
+    tiles.className = 'column'
+    place($('screen'), 0, 0, W - column, H)
+    place(tiles, W - column, 0, column, H)
+    size(column - 8)
+  }
+}

@@ -1,6 +1,7 @@
 {
   "name": "watch-together",
+  "version": "2.0.0",
   "private": true,
   "license": "MIT",
-  "scripts": { "test": "node --test test/sync.test.js" }
+  "scripts": { "test": "node --test test/sync.test.js test/rooms.test.js" }
 }

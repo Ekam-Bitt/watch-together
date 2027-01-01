@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Watch Together 2: the system's own web view for controls and calls, mpv for the movie, in one window.
+//! Watch Together: the system's own web view for controls and calls, mpv for the movie, in one window.
 mod mpv;
 #[cfg(windows)]
 mod video_windows;
@@ -164,7 +164,7 @@ fn menus(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let line = || PredefinedMenuItem::separator(app);
     let about = AboutMetadata { copyright: Some("Open source, MIT License. Plays movies with mpv and FFmpeg. Calls use PeerJS.".into()), ..Default::default() };
     Menu::with_items(app, &[
-        &Submenu::with_items(app, "Watch Together 2", true, &[&PredefinedMenuItem::about(app, None, Some(about))?, &line()?, &PredefinedMenuItem::hide(app, None)?, &PredefinedMenuItem::hide_others(app, None)?, &line()?, &item("Quit Watch Together 2", "quit", "CmdOrCtrl+Q")?])?,
+        &Submenu::with_items(app, "Watch Together", true, &[&PredefinedMenuItem::about(app, None, Some(about))?, &line()?, &PredefinedMenuItem::hide(app, None)?, &PredefinedMenuItem::hide_others(app, None)?, &line()?, &item("Quit Watch Together", "quit", "CmdOrCtrl+Q")?])?,
         &Submenu::with_items(app, "File", true, &[&item("Open Movie…", "open", "CmdOrCtrl+O")?, &item("Close Movie", "close", "Shift+CmdOrCtrl+W")?, &line()?, &PredefinedMenuItem::close_window(app, None)?])?,
         &Submenu::with_items(app, "Edit", true, &[&PredefinedMenuItem::undo(app, None)?, &PredefinedMenuItem::redo(app, None)?, &line()?, &PredefinedMenuItem::cut(app, None)?, &PredefinedMenuItem::copy(app, None)?, &PredefinedMenuItem::paste(app, None)?, &PredefinedMenuItem::select_all(app, None)?])?,
         &Submenu::with_items(app, "Playback", true, &[&item("Play or Pause", "play", "CmdOrCtrl+P")?, &item("Back 10 Seconds", "back", "CmdOrCtrl+Left")?, &item("Forward 10 Seconds", "forward", "CmdOrCtrl+Right")?, &line()?, &item("Playback Settings…", "settings", "CmdOrCtrl+,")?])?,
@@ -184,7 +184,7 @@ fn say_goodbye(app: &AppHandle) {
 }
 
 fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default()).title("Watch Together 2").inner_size(1180.0, 760.0).min_inner_size(640.0, 420.0)
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::default()).title("Watch Together").inner_size(1180.0, 760.0).min_inner_size(640.0, 420.0)
         .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)     // the room keeps running while other windows cover this one
         .accept_first_mouse(true).on_navigation(|url| url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost"));
     #[cfg(target_os = "macos")]

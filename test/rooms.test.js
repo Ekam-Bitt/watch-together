@@ -44,6 +44,13 @@ for (const seconds of [20, 45, 120, 150]) test(`the host is offline for ${second
   assert(Math.abs(ada.mpv.pos - host.mpv.pos) < 0.5, `${ada.mpv.pos} and ${host.mpv.pos}`); calm(w)
 })
 
+test('nobody calls a friend who has just timed out', async () => {
+  const { w, people: [host, ada] } = await room(['Hana', 'Ada'])
+  ada.js('globalThis.calls = 0; const call = room.peer.call.bind(room.peer); room.peer.call = (...a) => { calls++; return call(...a) }')
+  w.blocked.add('Ada,Hana'); await w.run(40000); assert.equal(ada.js('calls'), 0)
+  w.blocked.clear(); await w.run(60000); assert.equal(ada.js('calls'), 1); assert.equal(inCall(ada, 'Hana'), 'connected'); assert.equal(inCall(host, 'Ada'), 'connected'); calm(w)
+})
+
 test('quitting tells the room at once', async () => {
   const { w, people: [host, ada, bo] } = await room(['Hana', 'Ada', 'Bo'])
   bo.emit('closing'); await w.run(400); bo.online = false; await w.run(1000)
@@ -102,10 +109,9 @@ test('test reports name nobody, and reconnecting leaves nothing running', async 
 })
 
 test('Automatic is the same layout as in version 1, whatever was dragged before; Top and Right keep the dragged size', () => {
-  const { execFileSync } = require('node:child_process'); const { readFileSync } = require('node:fs'); const { join } = require('node:path')
-  const cut = source => source.match(/^function layout[\s\S]*?^}/m)[0]
-  const then = cut(execFileSync('git', ['-C', __dirname, 'show', 'v1.0.0:src/app.js'], { encoding: 'utf8' }))
-  const today = cut(readFileSync(join(__dirname, '../src/app.js'), 'utf8'))
+  const { readFileSync } = require('node:fs'); const { join } = require('node:path')
+  const then = readFileSync(join(__dirname, 'layout-1.0.0.txt'), 'utf8')
+  const today = readFileSync(join(__dirname, '../src/app.js'), 'utf8').match(/^function layout[\s\S]*?^}/m)[0]
   const run = (code, W, H, ratio, n, side, faceSize) => {
     const els = {}; const $ = id => els[id] ??= { style: {}, clientWidth: W, clientHeight: H, value: side, getAttribute: () => 'true' }
     const people = Array.from({ length: n }, () => ({ cam: true, opened: true, tile: { style: {} } }))

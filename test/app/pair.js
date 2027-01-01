@@ -18,6 +18,8 @@ const checkCall = async when => {
   T.check(when + ': hears friend', loud > 0.005 && !friend().sound.paused, loud.toFixed(3))
   await T.until('friend camera', () => friend().cam, 10).catch(() => {}); await T.sleep(1000)
   T.check(when + ': sees friend', friend().video.videoWidth > 0 && color(friend().video) > 30, friend().video.videoWidth + ' brightness ' + color(friend().video))
-  await T.sleep(1500); await T.log('    ' + friend().stats)
+  const from = performance.now(); for (let i = 0; i < 4; i++) await T.sleep(50)
+  const late = performance.now() - from > 1000        // macOS slows a window that is fully covered to one tick a second
+  await T.sleep(1500); await T.log('    ' + friend().stats + (late || document.hidden ? ', WINDOW COVERED: timings mean little' : ''))
 }
 const sample = async seconds => { for (let i = 0; i < seconds * 4; i++) { const p = await T.get('time-pos/full') ?? await T.get('time-pos'); await T.log('S', Date.now(), p); await T.sleep(250) } }
