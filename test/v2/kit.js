@@ -1,7 +1,7 @@
 // Runs inside the app before the page, in testing builds only.
 const T = {
   sleep: ms => new Promise(r => setTimeout(r, ms)),
-  log: (...a) => __TAURI__.core.invoke('test_log', { line: a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') }),
+  log: (...a) => __TAURI__.core.invoke('test_log', { line: (/^S|^CODE|^ROWS/.test(a[0]) ? '' : (performance.now() / 1000).toFixed(1).padStart(6) + ' s  ') + a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' ') }),
   done: () => __TAURI__.core.invoke('test_log', { line: 'DONE', done: true }),
   get: name => __TAURI__.core.invoke('test_get', { name }),
   photo: path => __TAURI__.core.invoke('test_photo', { path }),

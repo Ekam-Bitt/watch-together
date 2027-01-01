@@ -727,7 +727,7 @@ async function report () {
   const m = room.member
   const lines = [
     `Watch Together ${about.app} on ${about.system} (${about.cpu})`,
-    `Movie: ${film.loaded ? `${film.info.video.codec} ${film.info.video.width}x${film.info.video.height}, ${film.last?.decoder && film.last.decoder !== 'no' ? 'graphics chip (' + film.last.decoder + ')' : 'processor'}, dropped frames ${film.last?.dropped || 0}` : 'not open'}`,
+    `Movie: ${film.loaded ? `${film.info.video.codec} ${film.info.video.width}x${film.info.video.height}, ${film.last?.decoder && film.last.decoder !== 'no' ? 'graphics chip (' + film.last.decoder + ')' : 'processor'}, shown by ${film.last?.output || 'nothing'}, dropped frames ${film.last?.dropped || 0}` : 'not open'}`,
     `Role: ${room.hosting ? 'host' : 'guest'}. Mic ${media.mic ? 'on' : 'off'}, camera ${media.cam ? 'on' : 'off'}. Distance from room: ${film.loaded ? (m.position() - m.clock()).toFixed(2) + ' s' : 'n/a'}`,
     ...[...room.people.values()].map((p, i) => `Friend ${i + 1}: ${p.stats || 'no call'}`),
     'Recent events:', ...log.slice(-20)
@@ -829,4 +829,6 @@ addEventListener('dragover', event => event.preventDefault())
 addEventListener('drop', event => {
   event.preventDefault()
 })
+const complaints = new Set()
+native.onPlayerNote(line => { if (complaints.size < 12 && !complaints.has(line)) { complaints.add(line); note(text(line, 160)) } })
 native.onDropped(() => { if (room?.entered) openMovie(native.openDropped()) })

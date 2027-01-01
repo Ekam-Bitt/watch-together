@@ -20,6 +20,7 @@ globalThis.native = (() => {
     onMenu: fn => listen('menu', e => fn(e.payload)),
     onDropped: fn => listen('dropped', () => fn()),
     onPlayer: (status, failed) => { listen('player', e => status(e.payload)); listen('player-failed', e => failed(e.payload)) },
+    onPlayerNote: fn => listen('player-note', e => fn(e.payload)),
     relays: () => ask('relays'),
     about: () => ask('about')
   }

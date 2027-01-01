@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 struct Event { id: c_int, error: c_int, reply: u64, data: *mut c_void }
 #[repr(C)]
 struct EndFile { reason: c_int, error: c_int }
+#[repr(C)]
+struct LogLine { prefix: *const c_char, level: *const c_char, text: *const c_char }
 
 #[cfg_attr(target_os = "macos", link(name = "mpv"))]
 #[cfg_attr(windows, link(name = "libmpv-2", kind = "raw-dylib"))]
@@ -23,9 +25,11 @@ extern "C" {
     fn mpv_command(h: *mut c_void, args: *const *const c_char) -> c_int;
     fn mpv_wait_event(h: *mut c_void, timeout: f64) -> *mut Event;
     fn mpv_error_string(error: c_int) -> *const c_char;
+    fn mpv_request_log_messages(h: *mut c_void, level: *const c_char) -> c_int;
     fn mpv_free(data: *mut c_void);
 }
 const SHUTDOWN: c_int = 1;
+const LOG_MESSAGE: c_int = 2;
 const END_FILE: c_int = 7;
 const FILE_LOADED: c_int = 8;
 const SEEK: c_int = 20;
@@ -77,7 +81,7 @@ impl Drop for Mpv { fn drop(&mut self) { unsafe { mpv_terminate_destroy(self.0) 
 
 /// What the page is told, ten times a second and whenever something changes.
 #[derive(Serialize, Clone, Default)]
-pub struct Status { pub serial: u64, pub loaded: bool, pub paused: bool, pub pos: f64, pub speed: f64, pub moving: bool, pub eof: bool, pub dropped: f64, pub decoder: String, pub aspect: f64 }
+pub struct Status { pub serial: u64, pub loaded: bool, pub paused: bool, pub pos: f64, pub speed: f64, pub moving: bool, pub eof: bool, pub dropped: f64, pub decoder: String, pub output: String, pub aspect: f64 }
 
 #[derive(Default)]
 struct State { serial: u64, loading: bool, loaded: bool, seeks: u32, seeking: bool, since: Option<Instant> }
@@ -93,12 +97,15 @@ impl Player {
         Ok(Player { mpv: Arc::new(mpv), state: Default::default() })
     }
 
-    pub fn watch(&self, tell: impl Fn(Status) + Send + 'static, failed: impl Fn(String) + Send + 'static) {
+    pub fn watch(&self, tell: impl Fn(Status) + Send + 'static, failed: impl Fn(String) + Send + 'static, complain: impl Fn(String) + Send + 'static) {
+        unsafe { mpv_request_log_messages(self.mpv.0, c("warn").as_ptr()) };
         let (mpv, state) = (self.mpv.clone(), self.state.clone());
         std::thread::spawn(move || {
             let mut last = Instant::now();
             loop {
                 let (id, data) = unsafe { let e = &*mpv_wait_event(mpv.0, 0.1); (e.id, e.data) };
+                // Passed on only after the lock is released: the page may be waiting for that same lock.
+                let (mut broke, mut complaint) = (None, None);
                 let important = {
                     let mut s = state.lock().unwrap();
                     match id {
@@ -108,15 +115,23 @@ impl Player {
                             let end = unsafe { &*(data as *const EndFile) };
                             if end.reason == 4 {                                     // it broke, as opposed to being closed or replaced
                                 s.loaded = false; s.loading = false;
-                                failed(unsafe { CStr::from_ptr(mpv_error_string(end.error)) }.to_string_lossy().into());
+                                broke = Some(unsafe { CStr::from_ptr(mpv_error_string(end.error)) }.to_string_lossy().into_owned());
                             }
                             true
+                        }
+                        // Only trouble with the picture goes into the test report; other lines could name the file.
+                        LOG_MESSAGE => {
+                            let (prefix, text) = unsafe { let l = &*(data as *const LogLine); (CStr::from_ptr(l.prefix).to_string_lossy(), CStr::from_ptr(l.text).to_string_lossy()) };
+                            if prefix.starts_with("vo") || prefix.starts_with("libmpv_render") { complaint = Some(format!("{prefix}: {}", text.trim())) }
+                            false
                         }
                         SEEK => { s.seeks = s.seeks.saturating_sub(1); s.seeking = true; false }
                         PLAYBACK_RESTART => { s.seeking = false; s.loading = false; true }
                         _ => false
                     }
                 };
+                if let Some(why) = broke { failed(why) }
+                if let Some(line) = complaint { complain(line) }
                 if important || last.elapsed() >= Duration::from_millis(100) {
                     last = Instant::now();
                     tell(Self::status(&mpv, &state));
@@ -136,7 +151,7 @@ impl Player {
             pos: mpv.number("time-pos/full").max(mpv.number("time-pos")), speed: mpv.number("speed"),
             moving: s.loading || s.seeks > 0 || s.seeking || mpv.yes("paused-for-cache") || (!paused && !eof && mpv.yes("core-idle")),
             dropped: mpv.number("frame-drop-count") + mpv.number("decoder-frame-drop-count"),
-            decoder: mpv.get("hwdec-current").unwrap_or_default(), aspect: mpv.number("video-params/aspect")
+            decoder: mpv.get("hwdec-current").unwrap_or_default(), aspect: mpv.number("video-params/aspect"), output: mpv.get("current-vo").unwrap_or_default()
         }
     }
 

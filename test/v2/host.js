@@ -1,6 +1,5 @@
 run(async () => {
-  const first = T.until('room', () => room?.entered, 30).then(() => T.log('CODE ' + room.code))
-  await Promise.all([first, begin(true)])
+  await begin(true); await T.log('CODE ' + room.code)
   await checkCall('start')
   await T.until('friend movie', () => friend().duration > 0, 20)
   room.member.act({ paused: false, pos: 1500 })

@@ -79,13 +79,13 @@ fn tune(app: State<App>, name: String, value: String) -> Result<(), String> {
 }
 #[tauri::command]
 fn place(window: WebviewWindow, app: State<App>, x: f64, y: f64, w: f64, h: f64, show: bool) {
-    let Some(&picture) = app.picture.get() else { return };
+    let Some(&_picture) = app.picture.get() else { return };
     #[cfg(target_os = "macos")]
-    let _ = window.with_webview(move |page| unsafe { mac::wt_video_place(picture as _, page.inner(), x, y, w, h, show) });
+    let _ = window.with_webview(move |page| unsafe { mac::wt_video_place(_picture as _, page.inner(), x, y, w, h, show) });
     #[cfg(windows)]
     {
         let scale = window.scale_factor().unwrap_or(1.0);
-        let _ = window.clone().run_on_main_thread(move || video_windows::place(picture as isize, x * scale, y * scale, w * scale, h * scale, show));
+        let _ = window.clone().run_on_main_thread(move || video_windows::place(x * scale, y * scale, w * scale, h * scale, show));
     }
 }
 
@@ -206,14 +206,14 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     }
     #[cfg(windows)]
     {
-        let picture = video_windows::create(window.hwnd()?.0 as isize);
+        let picture = video_windows::create(window.hwnd()?.0 as isize).ok_or("The movie picture couldn't start")?;
         let player = Player::new(&[("wid", &picture.to_string()), ("vo", "gpu-next,gpu"), ("gpu-context", "d3d11"), ("force-window", "no"), ("input-cursor", "no"), ("cursor-autohide", "no")])?;
         let _ = (state.picture.set(picture as usize), state.player.set(player));
         video_windows::keep_awake();
     }
 
-    let (tell, fail) = (app.handle().clone(), app.handle().clone());
-    state.player()?.watch(move |status| { let _ = tell.emit("player", status); }, move |why| { let _ = fail.emit("player-failed", why); });
+    let (tell, fail, complain) = (app.handle().clone(), app.handle().clone(), app.handle().clone());
+    state.player()?.watch(move |status| { let _ = tell.emit("player", status); }, move |why| { let _ = fail.emit("player-failed", why); }, move |line| { let _ = complain.emit("player-note", line); });
     let handle = app.handle().clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
