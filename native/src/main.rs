@@ -174,8 +174,9 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
     // Edge's engine cancels only its own sound from the microphone unless told to listen to the whole computer; the movie now plays outside it.
+    // Without a drawing surface of its own, the window can't keep white patches where a file picker has been.
     #[cfg(windows)]
-    let builder = builder.transparent(true).additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=SystemLoopbackAsAecReference --autoplay-policy=no-user-gesture-required");
+    let builder = builder.transparent(true).no_redirection_bitmap(true).additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --enable-features=SystemLoopbackAsAecReference --autoplay-policy=no-user-gesture-required");
     #[cfg(feature = "testing")]
     let builder = match std::env::var("WT_TEST") { Ok(file) => builder.initialization_script(&std::fs::read_to_string(file)?), _ => builder };
     let window = builder.build()?;
