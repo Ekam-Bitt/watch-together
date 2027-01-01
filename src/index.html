@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Watch Together</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob: mediastream:; connect-src movie: https://0.peerjs.com wss://0.peerjs.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob: mediastream:; connect-src ipc: http://ipc.localhost https://0.peerjs.com wss://0.peerjs.com">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -29,7 +29,7 @@
 </svg>
 
 <main id="lobby">
-  <div class="drag"></div>
+  <div class="drag" data-tauri-drag-region></div>
   <form id="start">
     <img src="icon.svg" alt="" width="72" height="72">
     <h1>Watch Together</h1>
@@ -51,11 +51,11 @@
 <div id="room" hidden>
   <div id="stage">
     <div id="screen">
-      <video id="film" playsinline></video>
+      <div id="film"></div>
       <div id="spinner" hidden aria-label="Loading"></div>
     </div>
     <section id="tiles" aria-label="People"></section>
-    <div id="subtitles"></div>
+    <div id="divider" title="Drag to resize faces. Double-click for automatic." hidden></div>
     <section id="settings" role="dialog" aria-label="Playback settings" hidden>
       <h2>Audio</h2>
       <div class="field"><label for="audio-track">Track</label><select id="audio-track"></select></div>
@@ -102,7 +102,7 @@
     <form id="chat-form"><input id="chat-input" maxlength="1000" autocomplete="off" placeholder="Message" aria-label="Message everyone"></form>
   </aside>
 
-  <header class="drag">
+  <header class="drag" data-tauri-drag-region>
     <span id="link" role="status"></span>
     <button id="copy-code" title="Copy room code"><svg><use href="#i-copy"/></svg><span id="code-text"></span></button>
   </header>
@@ -110,6 +110,7 @@
 
 </div>
 <div id="toast" role="status"></div>
+<script src="bridge.js"></script>
 <script src="peerjs.min.js"></script>
 <script src="sync.js"></script>
 <script src="movie.js"></script>

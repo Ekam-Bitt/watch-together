@@ -1,16 +1,16 @@
 ; The Windows installer. Installs for the current user only, so it needs no administrator password.
-; build/package.js runs it with VERSION, SOURCE (the finished app folder) and OUTPUT set.
+; build/windows.sh runs it with VERSION, NUMBERS (the same, digits only), SOURCE (the finished app folder) and OUTPUT set.
 Unicode true
 SetCompressor /SOLID lzma
 !include MUI2.nsh
-!define NAME "Watch Together"
-!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WatchTogether"
+!define NAME "Watch Together 2"
+!define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\WatchTogether2"
 
 Name "${NAME}"
 OutFile "${OUTPUT}"
 RequestExecutionLevel user
 BrandingText "${NAME} ${VERSION}"
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${NUMBERS}"
 VIAddVersionKey ProductName "${NAME}"
 VIAddVersionKey FileDescription "${NAME} Setup"
 VIAddVersionKey FileVersion "${VERSION}"

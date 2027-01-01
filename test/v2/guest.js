@@ -1,0 +1,21 @@
+run(async () => {
+  const t = performance.now(); await begin(false); await T.log('joined in ms', Math.round(performance.now() - t))
+  await checkCall('start')
+  await T.until('play from host', () => !room.member.player.paused && !film.status().moving, 20); await T.sleep(1500); await sample(7)
+  commands.play(); await T.sleep(1200); room.member.act({ paused: false, pos: 2400 }); await T.sleep(1500)
+  const comeBack = async (how, cut) => {
+    cut()
+    const t = performance.now()
+    await T.until('notice', () => room?.lost, 30); T.check(how + ': stays in the room', room.entered && !$('room').hidden, 'noticed after ' + Math.round(performance.now() - t) + ' ms, says ' + $('link').textContent)
+    const before = film.status().pos; await T.sleep(1000); T.check(how + ': movie keeps playing meanwhile', film.status().pos > before + 0.5)
+    const t2 = performance.now()
+    await T.until('return', () => room && !room.lost && friend()?.opened, 60); T.check(how + ': comes back by itself', true, Math.round(performance.now() - t2) + ' ms later')
+    await checkCall(how + ', back'); await sample(3)
+    T.check(how + ': in step again', Math.abs(room.member.position() - room.member.clock()) < 0.3, (room.member.position() - room.member.clock()).toFixed(2) + ' s')
+    commands.play(); await T.sleep(1000); T.check(how + ': buttons still work', (await T.get('pause')) === 'yes' && room.member.pending === 0); commands.play(); await T.sleep(1500)
+  }
+  await comeBack('dead network', () => { const d = friend().data; d.send = () => {}; d.removeAllListeners('data') })
+  await comeBack('cut off', () => { friend().data.peerConnection.close(); friend().call.peerConnection.close(); friend().data.close() })
+  leave(); await T.sleep(800)
+  await T.log(JSON.stringify(log.slice(-8)))
+})

@@ -20,8 +20,6 @@ input::placeholder { color: rgba(235,235,245,.35); }
 svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
 button svg { pointer-events: none; }
 symbol .fill { fill: currentColor; }
-.drag { -webkit-app-region: drag; }
-.drag button { -webkit-app-region: no-drag; }
 
 /* ---- lobby ---- */
 #lobby { height: 100%; display: grid; place-items: center; padding: 48px 24px 24px; overflow: auto; }
@@ -41,11 +39,18 @@ hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 24px 0; 
 
 /* ---- room: the movie comes first, everything else floats or takes leftover space ---- */
 #room { position: fixed; inset: 0; display: flex; background: #000; }
-#stage { flex: 1; min-width: 0; position: relative; container-type: size; }
-#subtitles { position: absolute; left: 6%; right: 6%; bottom: 3%; text-align: center; white-space: pre-line; font-weight: 600; font-size: calc(clamp(18px, 4.6cqh, 60px) * var(--subtitle-size, 1)); line-height: 1.25; text-shadow: 0 0 4px #000, 0 1px 3px #000, 0 0 2px #000; pointer-events: none; transition: bottom .2s; }
-#room:not(.idle):not(.collapsed) #subtitles { bottom: 76px; }
+#stage { flex: 1; min-width: 0; position: relative; container-type: size; overflow: hidden; }
+/* The movie is drawn underneath the page: the page is see-through there and black everywhere else. */
+.see-through, .see-through #room { background: transparent; }
+.see-through #screen::before { content: ""; position: absolute; inset: -5000px; border: 5000px solid #000; pointer-events: none; }
 #screen, #tiles { position: absolute; }
-#film { width: 100%; height: 100%; object-fit: contain; display: block; }
+#film { width: 100%; height: 100%; }
+#divider { position: absolute; z-index: 1; touch-action: none; }
+#divider.across { cursor: row-resize; }
+#divider.down { cursor: col-resize; }
+#divider::after { content: ""; position: absolute; inset: 0; margin: auto; width: 48px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.55); opacity: 0; transition: opacity .15s; }
+#divider.down::after { width: 4px; height: 48px; }
+#divider:hover::after, #divider:active::after { opacity: 1; }
 #spinner { position: absolute; left: 50%; top: 50%; width: 36px; height: 36px; margin: -18px; border-radius: 50%; border: 3px solid rgba(255,255,255,.25); border-top-color: #fff; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
 #tiles { display: flex; align-items: center; justify-content: center; gap: 8px; }
@@ -63,7 +68,6 @@ hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 24px 0; 
 .who { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 2px 7px; border-radius: 6px; background: rgba(0,0,0,.6); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 header { position: absolute; inset: 0 0 auto; height: 44px; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 0 10px; background: linear-gradient(rgba(0,0,0,.6), transparent); transition: opacity .2s; }
-.windows header { padding-right: 150px; }
 #link { color: var(--text); font-size: 12px; text-shadow: 0 1px 2px #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #copy-code { height: 26px; font-size: 12px; flex: none; background: var(--glass); backdrop-filter: blur(24px) saturate(1.6); }
 #code-text { user-select: text; }

@@ -3,3 +3,5 @@ vendor/
 dist/
 .DS_Store
 relay.json
+native/target/
+native/gen/

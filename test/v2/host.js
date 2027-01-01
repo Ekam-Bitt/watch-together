@@ -1,0 +1,12 @@
+run(async () => {
+  const first = T.until('room', () => room?.entered, 30).then(() => T.log('CODE ' + room.code))
+  await Promise.all([first, begin(true)])
+  await checkCall('start')
+  await T.until('friend movie', () => friend().duration > 0, 20)
+  room.member.act({ paused: false, pos: 1500 })
+  await T.sleep(2000); await sample(6)
+  await T.until('pause from friend', () => room.member.player.paused, 10); T.check('friend can pause', true)
+  await T.until('play from friend', () => !room.member.player.paused, 10); T.check('friend can play and jump', Math.abs(film.status().pos - 2400) < 4, film.status().pos.toFixed(1))
+  await T.until('goodbye', () => !room.people.size && /Guest left/.test($('messages').lastChild.textContent), 150); T.check('notices a goodbye at once', true)
+  await T.log(JSON.stringify([...$('messages').children].map(x => x.textContent)))
+})

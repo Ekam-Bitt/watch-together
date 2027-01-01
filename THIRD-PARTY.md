@@ -2,17 +2,16 @@
 
 Watch Together itself is under the MIT License. It uses the work below, under each project's own license.
 
-## FFmpeg (GPL-3.0)
+## mpv, FFmpeg and the libraries they use
 
-The downloads include the separate programs `ffmpeg` and `ffprobe`, unchanged. They are not part of this repository;
-`build/ffmpeg.js` fetches them. Source code and build scripts:
+Included as separate libraries, not part of this repository; `build/libraries.sh` fetches them. Source code and build scripts:
 
-- Mac: Jellyfin's FFmpeg 8.1.4-1, https://github.com/jellyfin/jellyfin-ffmpeg/tree/v8.1.4-1
-- Windows: FFmpeg 6.1.1 "essentials" by gyan.dev, https://www.gyan.dev/ffmpeg/builds/ and https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.xz
+- Mac (LGPL): https://github.com/media-kit/libmpv-darwin-build/tree/v0.7.5, with dav1d 1.2.1 (BSD-2-Clause) built from https://code.videolan.org/videolan/dav1d
+- Windows (GPL-3.0): https://github.com/shinchiro/mpv-winbuild-cmake/tree/20261210, mpv commit afd386480c
 
-## Electron (MIT) and Chromium (BSD and others)
+## Tauri (MIT or Apache-2.0)
 
-https://github.com/electron/electron. Their full license texts come with every download.
+https://github.com/tauri-apps/tauri, and the Rust packages listed in `native/Cargo.lock`.
 
 ## EFF short word list (CC BY 3.0 US)
 

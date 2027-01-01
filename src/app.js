@@ -7,6 +7,9 @@ const MAX_PEOPLE = 4
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }]
 native.relays().then(relays => ICE.push(...relays))
 const now = () => performance.now() / 1000
+const JOIN = 45            // seconds a new connection may take: relays and busy networks are slow to start
+const SILENT = 15          // seconds without a word before a connection counts as lost
+const GIVE_UP = 180        // seconds to keep trying to get back to the host
 const text = (value, max) => (typeof value === 'string' ? value : '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, max)
 const clock = s => {
   s = Math.max(0, Math.floor(s || 0))
@@ -174,6 +177,7 @@ function enter (code, hosting) {
   const name = text($('name').value.trim(), 24)
   if (!name) { $('name').focus(); return }
   localStorage.setItem('name', name)
+  audio.resume()
   busy(true)
   const settings = { config: { iceServers: ICE } }
   const peer = hosting ? new Peer(PREFIX + code, settings) : new Peer(settings)
@@ -182,7 +186,7 @@ function enter (code, hosting) {
   }
   room.timeout = setTimeout(() => fail(room.self
     ? "The room exists, but your two networks don't allow a direct connection. Try another network, such as a phone hotspot."
-    : 'Could not connect. Check your internet connection.'), 25000)
+    : 'Could not connect. Check your internet connection.'), JOIN * 1000)
 
   peer.on('open', id => {
     if (room !== current || current.entered || current.self) return
@@ -201,8 +205,8 @@ function enter (code, hosting) {
     const about = data.metadata || {}
     const refuse = why => { data.on('open', () => { data.send({ t: 'refused', why }); setTimeout(() => data.close(), 1000) }) }
     if (about.protocol !== PROTOCOL) return refuse('You have different versions of the app. Everyone needs the same one.')
+    if (room.people.has(data.peer)) removePerson(room.people.get(data.peer), '')      // back before we noticed they were gone
     if (hosting && room.people.size >= MAX_PEOPLE - 1) return refuse(`This room is full (${MAX_PEOPLE} people).`)
-    if (room.people.has(data.peer)) return data.close()
     attach(data, about.name)
   })
   peer.on('call', call => {
@@ -217,7 +221,10 @@ function enter (code, hosting) {
   peer.on('error', error => {
     if (room !== current) return
     note('peer error: ' + error.type)
-    if (error.type === 'peer-unavailable') { if (!current.entered) fail('No room with that code. Is the person who created it still in the room?') }
+    if (error.type === 'peer-unavailable') {
+      if (!current.entered) fail('No room with that code. Is the person who created it still in the room?')
+      else if (current.lost && ++current.lost.missing >= 4) leave(`${current.lost.name} hosts this room and has left. Join again with the same code once they are back.`)
+    }
     else if (!current.entered) fail('Could not connect: ' + error.message)
   })
 }
@@ -231,9 +238,11 @@ function attach (data, name, calling = false) {
   const person = addPerson(data.peer, name)
   person.data = data
   room.people.set(person.id, person)
+  const inUse = () => room === current && room.people.get(person.id) === person
   data.on('open', () => {
-    if (room !== current) return
+    if (!inUse()) return
     person.seen = now()
+    person.opened = true
     sendTo(person, hello())
     if (calling) answer(person, room.peer.call(person.id, outgoing), true)
     if (room.hosting) {
@@ -243,11 +252,11 @@ function attach (data, name, calling = false) {
     if (!calling) sayInChat(null, person.name + ' joined')
   })
   data.on('data', message => {
-    if (room !== current || !message || typeof message !== 'object') return
+    if (!inUse() || !message || typeof message !== 'object') return
     person.seen = now()
     receive(person, message)
   })
-  data.on('close', () => { if (room === current) removePerson(person) })
+  data.on('close', () => { if (inUse()) removePerson(person) })
   data.on('error', error => note('data error: ' + error.type))
   const call = room.waiting.get(person.id)
   if (call) { room.waiting.delete(person.id); answer(person, call) }
@@ -284,27 +293,58 @@ function receive (person, m) {
     if (rtt >= 0 && rtt < 10) person.rtt = person.rtt ? person.rtt * 0.8 + rtt * 0.2 : rtt
   } else if (m.t === 'state' && isHost && !room.hosting) room.member.state(m, person.rtt / 2)
   else if ((m.t === 'act' || m.t === 'report') && room.hosting) room.host.receive(person.id, m, person.rtt / 2)
-  else if (m.t === 'welcome' && isHost && !room.entered) {
+  else if (m.t === 'bye') removePerson(person, ' left', true)
+  else if (m.t === 'welcome' && isHost && (!room.entered || room.lost)) {
     person.name = text(m.name, 24) || 'Host'
     drawPerson(person)
-    entered()
+    if (room.lost) returned()
+    else entered()
     for (const other of Array.isArray(m.others) ? m.others.slice(0, MAX_PEOPLE - 2) : []) {
       if (typeof other?.id === 'string' && !room.people.has(other.id)) connect(other.id, text(other.name, 24))
     }
   } else if (m.t === 'refused' && isHost && !room.entered) fail(text(m.why, 200))
 }
 
-function removePerson (person) {
+// `gone` means they said goodbye, so there is no point in waiting for them.
+function removePerson (person, how = person.opened ? ' lost connection' : ' could not connect', gone = false) {
   if (!room.people.delete(person.id)) return
   person.call?.close()
   person.data.close()
+  person.sound.srcObject = null
   person.tile.remove()
   layout()
   room.host?.remove(person.id)
   if (person.id === room.hostId) {
     if (!room.entered) return fail('Could not reach that room.')
-    leave(`${person.name} hosts this room and has left or lost connection. Join again with the same code once they are back.`)
-  } else sayInChat(null, person.name + ' left')
+    if (gone) return leave(`${person.name} hosts this room and has left. Join again with the same code once they are back.`)
+    lose(person)
+  } else if (how) sayInChat(null, person.name + how)
+}
+
+// The host went quiet: stay in the room, keep the movie as it is, and keep knocking.
+function lose (host) {
+  const current = room
+  if (!room.lost) {
+    room.lost = { name: host.name, since: now(), missing: 0 }
+    sayInChat(null, `Lost the connection to ${host.name}. Reconnecting…`)
+    note('reconnecting')
+  }
+  $('link').textContent = 'Reconnecting…'
+  if (now() - room.lost.since > GIVE_UP) return leave(`Couldn't get back to ${host.name}'s room. Check your internet connection, then join again with the same code.`)
+  clearTimeout(room.knock)
+  room.knock = setTimeout(() => {
+    if (room !== current || !room.lost || room.people.has(room.hostId)) return
+    if (room.peer.disconnected && !room.peer.destroyed) { room.peer.reconnect(); return lose(host) }
+    connect(room.hostId, host.name)
+  }, 2000)
+}
+
+function returned () {
+  note(`reconnected after ${Math.round(now() - room.lost.since)} s`)
+  room.lost = null
+  sayInChat(null, 'Reconnected.')
+  room.member.rejoin()
+  if (room.duration) sendAll(hello())
 }
 
 function entered () {
@@ -332,7 +372,7 @@ function everySecond () {
   room.host?.tick()
   sendAll({ t: 'ping', at: now() })
   for (const person of [...room.people.values()]) {
-    if (now() - person.seen > 15) { note(person.name + ' timed out'); removePerson(person) }
+    if (now() - person.seen > (person.opened ? SILENT : room.lost && person.id === room.hostId ? 20 : JOIN)) { note(person.name + ' timed out'); removePerson(person) }
     if (!room) return
   }
 }
@@ -344,15 +384,20 @@ function fail (message) {
 function leave (message = '') {
   const old = room
   if (!old) return
+  for (const p of old.people.values()) sendTo(p, { t: 'bye' })
   room = null
+  clearTimeout(old.knock)
   clearTimeout(old.timeout)
   old.timers.forEach(clearInterval)
-  old.peer.destroy()
+  setTimeout(() => old.peer.destroy(), 300)        // long enough for the goodbye to go out
+  for (const p of old.people.values()) p.sound.srcObject = null
   $('tiles').textContent = ''
   setMedia('mic', false)
   setMedia('cam', false)
   busy(false)
   $('room').hidden = true
+  document.body.classList.remove('see-through')
+  showPicture()
   showSettings(false)
   $('lobby').hidden = false
   $('lobby-error').textContent = message
@@ -369,7 +414,7 @@ function busy (on) {
 
 // ---------------------------------------------------------------- the movie
 
-const film = new Movie($('film'), $('subtitles'), { problem: toast })
+const film = new Movie({ native, now, problem: toast, shape: () => layout() })
 let dragging = false
 let subtitles = -1
 
@@ -389,14 +434,14 @@ async function openMovie (opening) {
     // Subtitles on from the start when the sound isn't in this computer's language but they are.
     const mine = tag => tag.slice(0, 2).toLowerCase() === navigator.language.slice(0, 2).toLowerCase()
     const spoken = info.audio[film.audio]?.language || ''
-    await chooseSubtitles(spoken && !mine(spoken) ? info.subtitles.findIndex(s => s.readable && mine(s.language)) : -1)
+    chooseSubtitles(spoken && !mine(spoken) ? info.subtitles.findIndex(s => mine(s.language)) : -1)
   } catch (error) { toast(plain(error)) }
 }
-const plain = error => error.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '')
+const plain = error => error.message
 
-async function chooseSubtitles (n) {
+function chooseSubtitles (n) {
   subtitles = n
-  try { await film.setSubtitles(n) } catch (error) { subtitles = -1; toast(plain(error)) }
+  film.setSubtitles(n)
   drawSettings()
 }
 
@@ -404,7 +449,6 @@ async function chooseSubtitles (n) {
 function closeMovie () {
   film.close()
   subtitles = -1
-  native.closeMovie()
   showSettings(false)
   $('room').classList.remove('collapsed', 'idle')
   room.member.closed()
@@ -431,7 +475,7 @@ function drawSettings () {
   }
   const { audio, subtitles: subs } = film.info
   fill($('audio-track'), [...(audio.length ? audio.map((t, i) => [i, trackLabel(t, i)]) : [['none', 'No sound']]), ['file', 'Open Audio File…']], audio.length ? film.audio : 'none')
-  fill($('subtitle-track'), [[-1, 'Off'], ...subs.map((t, i) => [i, trackLabel(t, i) + (t.readable ? '' : ' (picture subtitles, not supported)'), !t.readable]), ['file', 'Open Subtitle File…']], subtitles)
+  fill($('subtitle-track'), [[-1, 'Off'], ...subs.map((t, i) => [i, trackLabel(t, i)]), ['file', 'Open Subtitle File…']], subtitles)
   const delay = s => (s > 0 ? '+' : s < 0 ? '−' : '') + Math.abs(s).toFixed(1) + ' s'
   $('audio-delay').querySelector('output').textContent = delay(film.audioDelay)
   $('subtitle-delay').querySelector('output').textContent = delay(film.subtitleDelay)
@@ -451,17 +495,19 @@ $('audio-track').onchange = async () => {
   try {
     if ($('audio-track').value === 'file') {
       const info = await native.chooseAudio()
-      if (info) { film.info.audio = info.audio; film.setAudio(info.audio.length - 1, 0) }
+      if (info) { film.info.audio.push(info); film.setAudio(film.info.audio.length - 1, 0) }
     } else film.setAudio(Number($('audio-track').value))
   } catch (error) { toast(plain(error)) }
   drawSettings()
 }
 $('subtitle-track').onchange = async () => {
   if ($('subtitle-track').value !== 'file') return chooseSubtitles(Number($('subtitle-track').value))
-  const info = await native.chooseSubtitles()
-  if (!info) return drawSettings()
-  film.info.subtitles = info.subtitles
-  await chooseSubtitles(info.subtitles.length - 1)
+  try {
+    const info = await native.chooseSubtitles()
+    if (!info) return drawSettings()
+    film.info.subtitles.push(info)
+    chooseSubtitles(film.info.subtitles.length - 1)
+  } catch (error) { toast(plain(error)); drawSettings() }
 }
 const step = (value, button) => Math.max(-30, Math.min(30, Math.round((value + Number(button.dataset.by)) * 10) / 10))
 for (const button of document.querySelectorAll('#audio-delay button')) {
@@ -475,7 +521,7 @@ for (const button of document.querySelectorAll('#audio-delay button')) {
 for (const button of document.querySelectorAll('#subtitle-delay button')) {
   button.onclick = () => { film.setSubtitleDelay(step(film.subtitleDelay, button)); drawSettings() }
 }
-const setSubtitleSize = size => { $('subtitle-size').value = size; $('subtitles').style.setProperty('--subtitle-size', $('subtitle-size').value || 1); localStorage.setItem('subtitle-size', size) }
+const setSubtitleSize = size => { $('subtitle-size').value = size; native.tune('sub-scale', $('subtitle-size').value || 1); localStorage.setItem('subtitle-size', size) }
 $('subtitle-size').onchange = () => setSubtitleSize($('subtitle-size').value)
 setSubtitleSize(localStorage.getItem('subtitle-size') || '1')
 $('faces').value = localStorage.getItem('faces') || 'auto'
@@ -512,6 +558,7 @@ function drawMovie () {
   const at = dragging ? Number($('seek').value) : film.loaded ? room.member.position() : 0
   const length = film.info?.duration || 0
   $('room').classList.toggle('has-movie', film.loaded)
+  document.body.classList.toggle('see-through', film.loaded)
   setIcon($('play-btn'), p.paused ? 'play' : 'pause')
   $('play-btn').setAttribute('aria-label', p.paused ? 'Play' : 'Pause')
   $('play-btn').title = (p.paused ? 'Play' : 'Pause') + ' for everyone (Space)'
@@ -542,6 +589,8 @@ function layout () {
   const place = (element, x, y, w, h) => Object.assign(element.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: h + 'px' })
   const size = width => { for (const p of shown) Object.assign(p.tile.style, { width: Math.floor(width) + 'px', height: Math.floor(width * 9 / 16) + 'px' }) }
   $('screen').hidden = !hasMovie
+  $('divider').hidden = true
+  requestAnimationFrame(showPicture)
   tiles.className = ''
   const n = shown.length
   if (!hasMovie) {
@@ -556,21 +605,55 @@ function layout () {
   }
   if (!n) return place($('screen'), 0, 0, W, H)
   const ratio = film.info.video.width / film.info.video.height || 16 / 9
-  const row = Math.min(Math.max(H - W / ratio, 96), 200, (W / n) * 9 / 16)
-  const column = Math.min(Math.max(W - H * ratio, 150), 320, (H / n) * 16 / 9)
+  const most = { row: Math.min(H * 0.45, (W / n) * 9 / 16), column: Math.min(W * 0.45, (H / n) * 16 / 9) }
+  const row = Math.min(faceSize.row ? Math.max(faceSize.row, 72) : Math.min(Math.max(H - W / ratio, 96), 200), most.row)
+  const column = Math.min(faceSize.column ? Math.max(faceSize.column, 110) : Math.min(Math.max(W - H * ratio, 150), 320), most.column)
   const area = (w, h) => Math.min(w, h * ratio)
   const side = $('faces').value
   if (side === 'top' || (side !== 'right' && area(W, H - row) >= area(W - column, H))) {
     place($('screen'), 0, row, W, H - row)
     place(tiles, 0, 0, W, row)
     size((row - 8) * 16 / 9)
+    $('divider').className = 'across'
+    place($('divider'), 0, row - 5, W, 10)
   } else {
     tiles.className = 'column'
     place($('screen'), 0, 0, W - column, H)
     place(tiles, W - column, 0, column, H)
     size(column - 8)
+    $('divider').className = 'down'
+    place($('divider'), W - column - 5, 0, 10, H)
   }
+  $('divider').hidden = false
 }
+
+// The picture is drawn by mpv underneath the page, so it has to be told where the hole is, and how far
+// to lift the subtitles out from behind the controls.
+function showPicture () {
+  const show = Boolean(room?.entered && film.loaded && !$('screen').hidden)
+  const box = $('screen').getBoundingClientRect()
+  const key = [show, box.x, box.y, box.width, box.height].join()
+  if (key !== showPicture.last) { showPicture.last = key; native.place(box, show) }
+  if (!show) return
+  const controls = !$('room').classList.contains('idle') && !$('room').classList.contains('collapsed')
+  const lift = controls ? Math.max(0, box.bottom - $('bar').offsetTop - $('stage').getBoundingClientRect().top + 4) / box.height * 100 : 0
+  const position = Math.round(100 - lift)
+  if (position !== showPicture.position) { showPicture.position = position; native.tune('sub-pos', position) }
+}
+
+// Dragging the line between the faces and the movie sizes the faces; a double-click hands the size back to the app.
+const faceSize = (() => { try { return { row: 0, column: 0, ...JSON.parse(localStorage.getItem('face-size')) } } catch { return { row: 0, column: 0 } } })()
+const keepFaceSize = () => { localStorage.setItem('face-size', JSON.stringify(faceSize)); layout() }
+$('divider').onpointerdown = event => { $('divider').setPointerCapture(event.pointerId); event.preventDefault() }
+$('divider').onpointermove = event => {
+  if (!$('divider').hasPointerCapture(event.pointerId)) return
+  const stage = $('stage').getBoundingClientRect()
+  if ($('divider').className === 'across') faceSize.row = Math.round(event.clientY - stage.top)
+  else faceSize.column = Math.round(stage.right - event.clientX)
+  layout()
+}
+$('divider').onpointerup = keepFaceSize
+$('divider').ondblclick = () => { faceSize[$('divider').className === 'across' ? 'row' : 'column'] = 0; keepFaceSize() }
 new ResizeObserver(layout).observe($('stage'))
 
 // Controls fade while the movie plays and the pointer rests.
@@ -578,10 +661,12 @@ function wake () {
   const idle = $('room').classList.contains('idle')
   $('room').classList.remove('idle')
   if (idle) native.windowButtons(true)
+  requestAnimationFrame(showPicture)
   clearTimeout(wake.timer)
   wake.timer = setTimeout(() => {
     if (!room || !film.loaded || film.want || dragging || document.querySelector('#bar :focus-visible, #bar:hover, #settings:not([hidden])')) return
     $('room').classList.add('idle')
+    showPicture()
     native.windowButtons(false)
   }, 2500)
 }
@@ -604,6 +689,7 @@ function showSpeaking () {
 
 async function measure () {
   const current = room
+  if (room.lost) return
   for (const person of room.people.values()) {
     const pc = person.call?.peerConnection
     if (!pc) continue
@@ -629,7 +715,7 @@ async function report () {
   const m = room.member
   const lines = [
     `Watch Together ${about.app} on ${about.system} (${about.cpu})`,
-    `Movie: ${film.loaded ? `${film.info.video.codec} ${film.info.video.width}x${film.info.video.height}, ${film.encode ? 'converted' : 'original quality'}, ${film.type}, dropped frames ${film.video.getVideoPlaybackQuality().droppedVideoFrames}` : 'not open'}`,
+    `Movie: ${film.loaded ? `${film.info.video.codec} ${film.info.video.width}x${film.info.video.height}, ${film.last?.decoder && film.last.decoder !== 'no' ? 'graphics chip (' + film.last.decoder + ')' : 'processor'}, dropped frames ${film.last?.dropped || 0}` : 'not open'}`,
     `Role: ${room.hosting ? 'host' : 'guest'}. Mic ${media.mic ? 'on' : 'off'}, camera ${media.cam ? 'on' : 'off'}. Distance from room: ${film.loaded ? (m.position() - m.clock()).toFixed(2) + ' s' : 'n/a'}`,
     ...[...room.people.values()].map((p, i) => `Friend ${i + 1}: ${p.stats || 'no call'}`),
     'Recent events:', ...log.slice(-20)
@@ -695,6 +781,14 @@ for (const name of ['open', 'close', 'play', 'back', 'forward', 'settings', 'mic
 $('expand-btn').onclick = () => perform('collapse')
 $('copy-code').onclick = () => perform('code')
 $('film').ondblclick = () => perform('full')
+// On Windows there is no menu to carry the shortcuts.
+const shortcuts = { o: 'open', W: 'close', p: 'play', arrowleft: 'back', arrowright: 'forward', ',': 'settings', C: 'code', d: 'mic', e: 'cam', H: 'collapse', F: 'people', M: 'chat', R: 'report' }
+if (native.platform === 'win32') addEventListener('keydown', event => {
+  if (!event.ctrlKey || event.altKey) return
+  const key = event.key.toLowerCase()
+  const name = shortcuts[event.shiftKey ? key.toUpperCase() : key]
+  if (name || key === 'r') { event.preventDefault(); if (name) perform(name) }       // never reload the page
+}, true)
 addEventListener('keydown', event => {
   if (!room?.entered || event.metaKey || event.ctrlKey || event.altKey) return
   if (event.key === 'Escape') { if ($('settings').hidden) native.fullScreen(false); else { showSettings(false); $('settings-btn').focus() } return }
@@ -715,13 +809,12 @@ $('chat-form').onsubmit = event => {
 }
 $('seek').oninput = () => { dragging = true; drawMovie() }
 $('seek').onchange = () => { dragging = false; room.member.act({ pos: Number($('seek').value) }); drawMovie(); $('seek').blur() }
-const setVolume = value => { film.video.volume = value; $('volume').value = value; $('volume').style.setProperty('--done', value * 100 + '%'); localStorage.setItem('volume', value) }
+const setVolume = value => { film.setVolume(value); $('volume').value = value; $('volume').style.setProperty('--done', value * 100 + '%'); localStorage.setItem('volume', value) }
 $('volume').oninput = () => setVolume(Number($('volume').value))
 setVolume(Math.min(1, Math.max(0, Number(localStorage.getItem('volume') ?? 1))))
 document.body.classList.add(native.platform === 'darwin' ? 'mac' : 'windows')
 addEventListener('dragover', event => event.preventDefault())
 addEventListener('drop', event => {
   event.preventDefault()
-  const file = event.dataTransfer.files[0]
-  if (file && room?.entered) openMovie(native.openDropped(file))
 })
+native.onDropped(() => { if (room?.entered) openMovie(native.openDropped()) })

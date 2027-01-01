@@ -104,6 +104,9 @@
 
     closed () { this.player.loaded = false }
 
+    // Back after losing the host: what we did meanwhile is forgotten, and the room's word counts as the first.
+    rejoin () { this.pending = 0; this.rev = undefined }
+
     // The viewer did something in the player window.
     user ({ paused, pos, seek }) {
       Object.assign(this.player, { paused, pos, at: this.now() })

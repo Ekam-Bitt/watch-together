@@ -50,29 +50,24 @@ It is enough for one person to have it.
 
 ## Development
 
-You need Node.js 22 or later. The first start downloads FFmpeg.
-
-```sh
-npm install
-npm start
-```
+This branch is version 2, an experiment: the system's own web view for controls and calls, and mpv for the movie, in one window.
+It can share a room with version 1. You need [Rust](https://rustup.rs), and Docker for the Windows version.
 
 | Command | What it does |
 |---|---|
+| `build/libraries.sh` | Fetches mpv and builds its AV1 decoder. Once, before anything else. |
+| `build/mac.sh` | Makes the Mac app and its `.dmg` in `dist/` |
+| `build/windows.sh` | Makes the Windows installer and zip, on a Mac with Docker |
 | `npm test` | Tests the sync logic |
-| `MOVIE=/path/to/movie node test/e2e.js` | Runs copies of the app that call each other and watch a movie. Uses the internet. |
-| `node test/samples.js FOLDER`, then `node test/formats.js FOLDER` | Tests many file formats (on a Mac) |
-| `npm run build` | Makes the downloads in `dist/` (on a Mac; the Windows installer also needs `brew install makensis`) |
-| `npm run icons` | Redraws the app icons from `src/icon.svg` (on a Mac) |
+| `APP_NAME="WT2 Test" APP_ID=test.wt2 build/mac.sh --features testing` | Makes a copy that the scripts in `test/v2/` can drive |
+| `test/v2/two.sh MOVIE` | Two copies call each other, watch in sync, and lose and regain their connection |
 
-How it fits together, all in `src/`:
+How it fits together:
 
-- `main.js` is the desktop side: window, menus and files. `preload.js` is the narrow bridge to the page.
-- `app.js` is the page: rooms, calls, chat and layout.
-- `sync.js` keeps everyone together. The person who created the room keeps the clock.
-- `media.js` runs FFmpeg. H.264, HEVC, AV1 and VP9 pictures pass through untouched and sound becomes lossless FLAC. Older formats are converted.
-- `movie.js` feeds that to the player.
+- `native/src/main.rs` is the window, menus and files. `mpv.rs` runs the player. `video_mac.m` and `video_windows.rs` put the picture underneath the page.
+- `src/bridge.js` is the page's only way to reach them, and `src/movie.js` keeps track of the player.
+- `src/app.js` is the page: rooms, calls, chat and layout. `src/sync.js` keeps everyone together; the person who created the room keeps the clock.
 
 ## License
 
-[MIT](LICENSE). The app includes FFmpeg (GPL-3.0) as a separate program, along with other open source work listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+[MIT](LICENSE). The downloads include mpv and FFmpeg, which are under their own licenses (GPL on Windows), along with other open source work listed in [THIRD-PARTY.md](THIRD-PARTY.md).
